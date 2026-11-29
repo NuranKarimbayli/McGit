@@ -170,6 +170,7 @@ public final class GitService implements Closeable {
      */
     public CommitResult commitAll(String message, String authorName, String authorEmail,
                                   SecretsScrubber scrubber) throws Exception {
+        long start = System.nanoTime();
         // Stage everything not excluded by .gitignore.
         git.add().addFilepattern(".").call();
 
@@ -197,7 +198,9 @@ public final class GitService implements Closeable {
                 .setCommitter(ident)
                 .call();
 
-        log.info("Committed " + commit.name().substring(0, 7) + " — " + firstLine(message));
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        log.info("Committed " + commit.name().substring(0, 7) + " — " + firstLine(message)
+                + " (" + ms + "ms)");
         return CommitResult.committed(commit.name());
     }
 
@@ -264,6 +267,7 @@ public final class GitService implements Closeable {
         CredentialsProvider credentials = new UsernamePasswordCredentialsProvider(username, token);
         RefSpec refSpec = new RefSpec("HEAD:refs/heads/" + branch);
 
+        long start = System.nanoTime();
         try {
             Iterable<org.eclipse.jgit.transport.PushResult> results = git.push()
                     .setCredentialsProvider(credentials)
@@ -284,7 +288,8 @@ public final class GitService implements Closeable {
             if (!problems.isEmpty()) {
                 return PushResult.failure(String.join(", ", problems));
             }
-            log.info("Pushed HEAD to " + remoteUrl + " [" + branch + "]");
+            long ms = (System.nanoTime() - start) / 1_000_000;
+            log.info("Pushed HEAD to " + remoteUrl + " [" + branch + "] (" + ms + "ms)");
             return PushResult.success();
         } catch (GitAPIException e) {
             // Authentication and network failures surface here (often wrapped
