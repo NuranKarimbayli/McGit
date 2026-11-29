@@ -1,0 +1,24 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local test servers / run artifacts (never commit a live server dir)
+test-server/
+test-server*/
+local-server/
+server/
+run/
+*.log

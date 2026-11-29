@@ -1,0 +1,308 @@
+package dev.mcgit.core;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Platform-agnostic entry point for McGit. Each adapter (Bukkit, Velocity,
+ * BungeeCord) instantiates one of these, wires its {@link McGitLogger} and
+ * optional {@link WorldSaver}, and calls {@link #backupNow()} /
+ * {@link #status()} / {@link #shutdown()}.
+ *
+ * <p>Threading contract:
+ * <ul>
+ *   <li>{@link #backupNow()} may be called from any thread, but adapters
+ *       should call it from their main thread so {@link WorldSaver} runs
+ *       safely.</li>
+ *   <li>All git I/O happens on a single dedicated daemon thread — the server
+ *       tick thread is never blocked by JGit.</li>
+ *   <li>{@link #shutdown()} must be called on plugin disable; it stops
+ *       accepting work, lets a running backup finish briefly, then forces
+ *       termination so {@code /stop} cannot corrupt a commit.</li>
+ * </ul>
+ */
+public final class McGitCore implements Closeable {
+
+    private static final long SHUTDOWN_AWAIT_SECONDS = 15;
+
+    private final Path serverRoot;
+    private final Path configFile;
+    private final McGitLogger logger;
+
+    private final AtomicBoolean busy = new AtomicBoolean(false);
+    private volatile boolean started = false;
+    private volatile boolean shutdown = false;
+
+    private volatile McGitConfig config;
+    private volatile SecretsScrubber scrubber;
+    private volatile GitService gitService;
+    private volatile WorldSaver worldSaver;
+    private volatile ExecutorService executor;
+    private volatile BackupResult lastResult;
+
+    public McGitCore(Path serverRoot, Path configFile, McGitLogger logger) {
+        this.serverRoot = serverRoot;
+        this.configFile = configFile;
+        this.logger = logger;
+    }
+
+    /** Optional: persist worlds before each backup (backend servers only). */
+    public void setWorldSaver(WorldSaver worldSaver) {
+        this.worldSaver = worldSaver;
+    }
+
+    /** Loads config (creating mcgit.yml on first run) and starts the git thread. */
+    public synchronized void start() throws IOException {
+        if (started) {
+            return;
+        }
+        McGitConfigLoader.LoadResult loaded = McGitConfigLoader.loadOrCreate(configFile);
+        this.config = loaded.config();
+        if (loaded.created()) {
+            logger.info("Created default config at " + configFile
+                    + " — set repo.url and repo.branch before the first backup.");
+        }
+        try {
+            this.scrubber = new SecretsScrubber(config);
+        } catch (RuntimeException e) {
+            logger.warn("Invalid secrets.extra-key-patterns (" + e.getMessage()
+                    + ") — falling back to built-in patterns only.");
+            this.scrubber = new SecretsScrubber(McGitConfig.builder()
+                    .secretsMode(config.secretsMode).build());
+        }
+        this.executor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "mcgit-git");
+            t.setDaemon(true);
+            return t;
+        });
+        this.started = true;
+        logger.info("McGit core started (branch=" + config.branch
+                + ", secrets=" + config.secretsMode + ")");
+    }
+
+    public boolean isStarted() {
+        return started && !shutdown;
+    }
+
+    public boolean isBusy() {
+        return busy.get();
+    }
+
+    public McGitConfig config() {
+        return config;
+    }
+
+    public BackupResult lastResult() {
+        return lastResult;
+    }
+
+    /**
+     * Runs a full backup: world save (sync, caller's thread) → gitignore →
+     * branch checkout → stage+scrub+commit → push, all async on the git thread.
+     *
+     * <p>Returns immediately with a future; the result is also stored in
+     * {@link #lastResult()}.
+     */
+    public CompletableFuture<BackupResult> backupNow() {
+        if (!isStarted()) {
+            return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.SHUTTING_DOWN));
+        }
+        if (!busy.compareAndSet(false, true)) {
+            return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.ALREADY_RUNNING));
+        }
+        try {
+            if (worldSaver != null) {
+                worldSaver.saveAll();
+            }
+        } catch (Throwable t) {
+            busy.set(false);
+            logger.error("World save failed — backup aborted", t);
+            return CompletableFuture.completedFuture(
+                    BackupResult.of(BackupResult.Status.FAILED, "world save failed: " + t));
+        }
+        return CompletableFuture
+                .supplyAsync(this::doBackup, executor)
+                .handle((result, error) -> {
+                    busy.set(false);
+                    BackupResult r = error != null
+                            ? BackupResult.of(BackupResult.Status.FAILED, String.valueOf(error))
+                            : result;
+                    lastResult = r;
+                    return r;
+                });
+    }
+
+    /** Async repository status for commands; safe to call from any thread. */
+    public CompletableFuture<RepoInfo> status() {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(RepoInfo.empty());
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                    return RepoInfo.empty();
+                }
+                GitService git = gitService();
+                git.open(false, null);
+                return git.status();
+            } catch (Exception e) {
+                logger.warn("Status check failed: " + e.getMessage());
+                return RepoInfo.empty();
+            }
+        }, executor);
+    }
+
+    /** Async commit history for {@code /mcgit log}; safe from any thread. */
+    public CompletableFuture<java.util.List<CommitInfo>> log(int count) {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(java.util.List.of());
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                    return java.util.List.<CommitInfo>of();
+                }
+                GitService git = gitService();
+                git.open(false, null);
+                return git.recentCommits(count);
+            } catch (Exception e) {
+                logger.warn("Log query failed: " + e.getMessage());
+                return java.util.List.<CommitInfo>of();
+            }
+        }, executor);
+    }
+
+    private BackupResult doBackup() {
+        McGitConfig cfg = config;
+        try {
+            if (!cfg.hasRepoUrl()) {
+                return BackupResult.of(BackupResult.Status.FAILED,
+                        "repo.url is not configured in " + configFile);
+            }
+
+            GitService git = gitService();
+            git.open(true, cfg.branch);
+            git.ensureBranch(cfg.branch);
+            git.ensureIdentity(cfg.authorName, cfg.authorEmail);
+
+            IgnoreManager.ensure(serverRoot, cfg);
+
+            String message = renderMessage(cfg.commitMessage, cfg.branch);
+            GitService.CommitResult commit = git.commitAll(
+                    message, cfg.authorName, cfg.authorEmail, scrubber);
+
+            if (commit.outcome() == GitService.CommitOutcome.NOTHING_TO_COMMIT) {
+                logger.debug("Backup: nothing to commit");
+                return BackupResult.of(BackupResult.Status.NOTHING_TO_COMMIT);
+            }
+
+            boolean pushed = false;
+            if (cfg.autoPush) {
+                String token = resolveToken(cfg);
+                if (token == null) {
+                    return BackupResult.of(BackupResult.Status.PUSH_REJECTED,
+                            "no token found — set env var " + cfg.tokenEnvVar
+                                    + " or create " + cfg.tokenFile + " in the server root");
+                }
+                GitService.PushResult push = git.pushWithRecovery(
+                        cfg.repoUrl, cfg.branch, cfg.credentialUsername, token);
+                if (!push.ok()) {
+                    return BackupResult.of(BackupResult.Status.PUSH_REJECTED, push.detail());
+                }
+                pushed = true;
+            }
+
+            return BackupResult.success(commit.commitId(), pushed);
+        } catch (Exception e) {
+            logger.error("Backup failed", e);
+            return BackupResult.of(BackupResult.Status.FAILED, abbreviate(e));
+        }
+    }
+
+    private synchronized GitService gitService() {
+        if (gitService == null) {
+            gitService = new GitService(serverRoot, logger);
+        }
+        return gitService;
+    }
+
+    /**
+     * Token resolution order: environment variable, then the gitignored token
+     * file in the server root. The token is never logged or persisted to git.
+     */
+    private String resolveToken(McGitConfig cfg) {
+        String env = System.getenv(cfg.tokenEnvVar);
+        if (env != null && !env.isBlank()) {
+            return env.trim();
+        }
+        Path tokenFile = serverRoot.resolve(cfg.tokenFile);
+        try {
+            if (Files.isRegularFile(tokenFile)) {
+                String content = Files.readString(tokenFile).trim();
+                if (!content.isEmpty()) {
+                    return content;
+                }
+            }
+        } catch (IOException e) {
+            logger.warn("Could not read token file " + tokenFile + ": " + e.getMessage());
+        }
+        return null;
+    }
+
+    private static String renderMessage(String template, String branch) {
+        LocalDateTime now = LocalDateTime.now();
+        return template
+                .replace("{timestamp}", now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
+                .replace("{date}", now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")))
+                .replace("{time}", now.format(DateTimeFormatter.ofPattern("HH:mm:ss")))
+                .replace("{branch}", branch);
+    }
+
+    /**
+     * Stops the core: no new backups, waits briefly for a running one, then
+     * forces the git thread down and closes the repository.
+     */
+    @Override
+    public void close() {
+        shutdown = true;
+        started = false;
+
+        ExecutorService exec = executor;
+        if (exec != null) {
+            exec.shutdown();
+            try {
+                if (!exec.awaitTermination(SHUTDOWN_AWAIT_SECONDS, TimeUnit.SECONDS)) {
+                    logger.warn("Git thread did not finish in time — forcing shutdown");
+                    exec.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                exec.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        GitService git = gitService;
+        if (git != null) {
+            git.close();
+        }
+        logger.info("McGit core shut down");
+    }
+
+    private static String abbreviate(Throwable t) {
+        String msg = t.getMessage();
+        if (msg == null) {
+            msg = t.getClass().getSimpleName();
+        }
+        msg = msg.replaceAll("\\s+", " ").trim();
+        return msg.length() > 200 ? msg.substring(0, 200) + "…" : msg;
+    }
+}

@@ -1,0 +1,105 @@
+package dev.mcgit.bungee;
+
+import dev.mcgit.core.BackupResult;
+import dev.mcgit.core.McGitCore;
+import net.md_5.bungee.api.plugin.Plugin;
+import net.md_5.bungee.api.scheduler.ScheduledTask;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
+
+/**
+ * BungeeCord/Waterfall adapter for McGit. Like Velocity, the proxy owns no
+ * worlds, so no {@link dev.mcgit.core.WorldSaver} is registered.
+ */
+public final class McGitBungeePlugin extends Plugin {
+
+    private McGitCore core;
+    private Path serverRoot;
+    private ScheduledTask autoBackupTask;
+
+    @Override
+    public void onEnable() {
+        // plugins/McGit -> plugins -> proxy root
+        serverRoot = getDataFolder().toPath().getParent().getParent();
+        Path configFile = getDataFolder().toPath().resolve("mcgit.yml");
+
+        core = new McGitCore(serverRoot, configFile, new BungeeLogger(getLogger()));
+        try {
+            core.start();
+        } catch (IOException e) {
+            getLogger().log(Level.SEVERE, "McGit failed to start", e);
+        }
+
+        getProxy().getPluginManager().registerCommand(this, new McGitBungeeCommand(this));
+
+        scheduleAutoBackup();
+
+        getLogger().info("McGit enabled — proxy root: " + serverRoot
+                + ", branch: " + core.config().branch);
+    }
+
+    /**
+     * Registers the repeating backup task. No WorldSaver on a proxy, so
+     * backupNow() is safe from the scheduler thread.
+     */
+    private void scheduleAutoBackup() {
+        if (autoBackupTask != null) {
+            autoBackupTask.cancel();
+            autoBackupTask = null;
+        }
+        int minutes = core.config().autoBackupIntervalMinutes;
+        if (minutes <= 0) {
+            return;
+        }
+        autoBackupTask = getProxy().getScheduler().schedule(this,
+                this::runScheduledBackup, minutes, minutes, TimeUnit.MINUTES);
+        getLogger().info("Auto-backup scheduled every " + minutes + " minute(s)");
+    }
+
+    private void runScheduledBackup() {
+        McGitCore c = core;
+        if (c == null) {
+            return;
+        }
+        c.backupNow().thenAccept(result -> {
+            if (result.status() != BackupResult.Status.SUCCESS
+                    && result.status() != BackupResult.Status.NOTHING_TO_COMMIT) {
+                getLogger().warning("Scheduled backup " + result.status()
+                        + (result.detail() != null ? " — " + result.detail() : ""));
+            }
+        });
+    }
+
+    @Override
+    public void onDisable() {
+        if (autoBackupTask != null) {
+            autoBackupTask.cancel();
+            autoBackupTask = null;
+        }
+        if (core != null) {
+            core.close();
+            core = null;
+        }
+    }
+
+    void reloadCore() throws IOException {
+        if (core != null) {
+            core.close();
+        }
+        core = new McGitCore(serverRoot,
+                getDataFolder().toPath().resolve("mcgit.yml"), new BungeeLogger(getLogger()));
+        core.start();
+        scheduleAutoBackup();
+    }
+
+    McGitCore core() {
+        return core;
+    }
+
+    String prefix() {
+        return "§8[§bMcGit§8] §7";
+    }
+}

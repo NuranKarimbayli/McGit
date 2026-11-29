@@ -1,0 +1,32 @@
+plugins {
+    // Applied per-module (currently only bukkit); available to all subprojects.
+    id 'com.gradleup.shadow' version '8.3.11' apply false
+}
+
+allprojects {
+    group = 'dev.mcgit'
+    version = '0.1.0'
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    // Bytecode targets Java 17: the minimum for modern Velocity, Waterfall,
+    // and current Spigot/Paper builds, while remaining compatible with JGit 7.x.
+    // We compile with whatever JDK runs Gradle (options.release, no toolchain
+    // download required).
+    java {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+    }
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+    }
+
+    repositories {
+        mavenCentral()
+    }
+}

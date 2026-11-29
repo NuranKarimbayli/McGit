@@ -1,0 +1,34 @@
+plugins {
+    id 'com.gradleup.shadow'
+}
+
+dependencies {
+    implementation project(':core')
+
+    // BungeeCord/Waterfall API from Maven Central. Modern Waterfall runs on
+    // Java 17+, matching our bytecode target.
+    compileOnly 'net.md-5:bungeecord-api:1.21-R0.4'
+}
+
+repositories {
+    // brigadier (bungeecord-protocol dep) is published to Mojang's repo, not Central.
+    maven { url 'https://libraries.minecraft.net/' }
+}
+
+shadowJar {
+    archiveBaseName = 'McGit-Bungee'
+    archiveClassifier = ''
+
+    relocate 'org.eclipse.jgit', 'dev.mcgit.libs.jgit'
+    relocate 'org.yaml.snakeyaml', 'dev.mcgit.libs.snakeyaml'
+    relocate 'com.googlecode.javaewah', 'dev.mcgit.libs.javaewah'
+    relocate 'org.apache.hc', 'dev.mcgit.libs.http'
+    relocate 'org.apache.commons.codec', 'dev.mcgit.libs.commonscodec'
+    relocate 'org.slf4j', 'dev.mcgit.libs.slf4j'
+
+    mergeServiceFiles()
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
+}

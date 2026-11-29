@@ -1,0 +1,17 @@
+dependencies {
+    // JGit: pure-Java Git implementation. 7.x line requires Java 17+.
+    api 'org.eclipse.jgit:org.eclipse.jgit:7.5.0.202512021534-r'
+
+    // JGit's pom marks its HTTP transport optional — required for HTTPS push.
+    // httpcore5/httpcore5-h2 come in transitively.
+    api 'org.apache.httpcomponents.client5:httpclient5:5.5'
+
+    // YAML for mcgit.yml parsing / default config generation.
+    api 'org.yaml:snakeyaml:2.2'
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}

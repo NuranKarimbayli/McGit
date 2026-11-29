@@ -1,0 +1,379 @@
+package dev.mcgit.core;
+
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.MergeResult;
+import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.ObjectInserter;
+import org.eclipse.jgit.lib.PersonIdent;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.StoredConfig;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.transport.CredentialsProvider;
+import org.eclipse.jgit.transport.PushResult;
+import org.eclipse.jgit.transport.RemoteRefUpdate;
+import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
+import org.eclipse.jgit.transport.RefSpec;
+import org.eclipse.jgit.dircache.DirCache;
+import org.eclipse.jgit.dircache.DirCacheEntry;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Thin wrapper around JGit scoped to a single working tree (the server root).
+ *
+ * <p>All methods are blocking — callers must invoke them from McGit's dedicated
+ * git executor thread, never from a platform main thread.
+ */
+public final class GitService implements Closeable {
+
+    /** Tree object id of an empty tree; used to detect "nothing to commit" on unborn HEAD. */
+    private static final ObjectId EMPTY_TREE = ObjectId.fromString("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+
+    private final Path workDir;
+    private final McGitLogger log;
+    private Git git;
+
+    public GitService(Path workDir, McGitLogger log) {
+        this.workDir = workDir;
+        this.log = log;
+    }
+
+    /**
+     * Opens the repository at {@link #workDir}, creating it if
+     * {@code createIfMissing} is true. {@code initialBranch} is only used when
+     * initializing a brand-new repository.
+     */
+    public synchronized void open(boolean createIfMissing, String initialBranch) throws Exception {
+        if (git != null) {
+            return;
+        }
+        if (Files.isDirectory(workDir.resolve(".git"))) {
+            git = Git.open(workDir.toFile());
+            log.debug("Opened existing git repository at " + workDir);
+        } else if (createIfMissing) {
+            Files.createDirectories(workDir);
+            git = Git.init().setDirectory(workDir.toFile()).call();
+            // Point unborn HEAD at the desired initial branch. JGit's
+            // RefUpdate API rejects symref changes on unborn HEAD, so write
+            // the HEAD file directly (safe: no commits exist yet).
+            String initial = initialBranch != null ? initialBranch : "main";
+            Files.writeString(workDir.resolve(".git").resolve("HEAD"),
+                    "ref: " + Constants.R_HEADS + initial + "\n");
+            log.info("Initialized new git repository at " + workDir + " [" + initial + "]");
+        } else {
+            throw new IOException("No git repository found at " + workDir);
+        }
+    }
+
+    public boolean isOpen() {
+        return git != null;
+    }
+
+    /**
+     * Ensures the local branch {@code branch} exists and is checked out.
+     * Must be called before staging so commits land on the right branch.
+     */
+    public void ensureBranch(String branch) throws Exception {
+        Repository repo = git.getRepository();
+        String fullRef = Constants.R_HEADS + branch;
+
+        if (repo.exactRef(fullRef) == null) {
+            ObjectId head = repo.resolve(Constants.HEAD);
+            if (head != null) {
+                // Branch doesn't exist yet: create it at current HEAD.
+                git.branchCreate().setName(branch).call();
+                log.debug("Created branch " + branch);
+            }
+            // If HEAD is unborn (fresh repo), HEAD is already symbolic to the
+            // initial branch chosen at init time — nothing else to do.
+        }
+
+        if (!branch.equals(repo.getBranch())) {
+            git.checkout().setName(branch).call();
+            log.debug("Checked out branch " + branch);
+        }
+    }
+
+    /**
+     * Ensures {@code user.name}/{@code user.email} are set in the local repo
+     * config — required by JGit merge commits (which don't take an explicit
+     * identity). Stored in .git/config only; never pushed.
+     */
+    public void ensureIdentity(String name, String email) throws IOException {
+        StoredConfig config = git.getRepository().getConfig();
+        if (!name.equals(config.getString("user", null, "name"))) {
+            config.setString("user", null, "name", name);
+            config.setString("user", null, "email", email);
+            config.save();
+        }
+    }
+
+    public enum CommitOutcome {
+        COMMITTED,
+        NOTHING_TO_COMMIT
+    }
+
+    public record CommitResult(CommitOutcome outcome, String commitId) {
+        static CommitResult nothing() {
+            return new CommitResult(CommitOutcome.NOTHING_TO_COMMIT, null);
+        }
+        static CommitResult committed(String id) {
+            return new CommitResult(CommitOutcome.COMMITTED, id);
+        }
+    }
+
+    /**
+     * Stages every non-ignored file, applies secret scrubbing to the index
+     * (working tree untouched), and commits if the tree differs from HEAD.
+     */
+    public CommitResult commitAll(String message, String authorName, String authorEmail,
+                                  SecretsScrubber scrubber) throws Exception {
+        // Stage everything not excluded by .gitignore.
+        git.add().addFilepattern(".").call();
+
+        Repository repo = git.getRepository();
+
+        if (scrubber != null && scrubber.isActive()) {
+            applyScrub(repo, scrubber);
+        }
+
+        ObjectId headTree = repo.resolve(Constants.HEAD + "^{tree}");
+        ObjectId newTree;
+        try (ObjectInserter inserter = repo.newObjectInserter()) {
+            newTree = repo.readDirCache().writeTree(inserter);
+            inserter.flush();
+        }
+
+        if (newTree.equals(headTree != null ? headTree : EMPTY_TREE)) {
+            return CommitResult.nothing();
+        }
+
+        PersonIdent ident = new PersonIdent(authorName, authorEmail);
+        RevCommit commit = git.commit()
+                .setMessage(message)
+                .setAuthor(ident)
+                .setCommitter(ident)
+                .call();
+
+        log.info("Committed " + commit.name().substring(0, 7) + " — " + firstLine(message));
+        return CommitResult.committed(commit.name());
+    }
+
+    /**
+     * Rewrites staged blobs for secret-looking files with redacted content.
+     * Operates purely on the git index — files on disk are never touched.
+     */
+    private void applyScrub(Repository repo, SecretsScrubber scrubber) throws IOException {
+        DirCache dc = repo.lockDirCache();
+        try {
+            boolean dirty = false;
+            for (int i = 0; i < dc.getEntryCount(); i++) {
+                DirCacheEntry entry = dc.getEntry(i);
+                String path = entry.getPathString();
+                if (!scrubber.appliesTo(path)) {
+                    continue;
+                }
+                Path file = workDir.resolve(path);
+                if (!Files.isRegularFile(file)) {
+                    continue;
+                }
+                byte[] original = Files.readAllBytes(file);
+                byte[] scrubbed = scrubber.scrub(path, original);
+                if (scrubbed == original) {
+                    continue;
+                }
+                try (ObjectInserter inserter = repo.newObjectInserter()) {
+                    ObjectId blobId = inserter.insert(Constants.OBJ_BLOB, scrubbed);
+                    inserter.flush();
+                    entry.setObjectId(blobId);
+                }
+                dirty = true;
+            }
+            if (dirty) {
+                dc.write();
+                if (!dc.commit()) {
+                    throw new IOException("Failed to write git index after scrubbing");
+                }
+            }
+        } finally {
+            dc.unlock();
+        }
+    }
+
+    public record PushResult(boolean ok, String detail) {
+        static PushResult success() {
+            return new PushResult(true, null);
+        }
+        static PushResult failure(String detail) {
+            return new PushResult(false, detail);
+        }
+    }
+
+    /**
+     * Pushes HEAD to {@code refs/heads/<branch>} on the remote identified by
+     * {@code remoteUrl}. Ensures {@code origin} points at the configured URL.
+     * The token is used only in-memory via the credentials provider and is
+     * never written to {@code .git/config}.
+     */
+    public PushResult push(String remoteUrl, String branch, String username, String token)
+            throws Exception {
+        ensureRemote(remoteUrl);
+
+        CredentialsProvider credentials = new UsernamePasswordCredentialsProvider(username, token);
+        RefSpec refSpec = new RefSpec("HEAD:refs/heads/" + branch);
+
+        try {
+            Iterable<org.eclipse.jgit.transport.PushResult> results = git.push()
+                    .setCredentialsProvider(credentials)
+                    .setRemote("origin")
+                    .setRefSpecs(refSpec)
+                    .call();
+
+            List<String> problems = new ArrayList<>();
+            for (org.eclipse.jgit.transport.PushResult result : results) {
+                for (RemoteRefUpdate update : result.getRemoteUpdates()) {
+                    RemoteRefUpdate.Status status = update.getStatus();
+                    if (status != RemoteRefUpdate.Status.OK
+                            && status != RemoteRefUpdate.Status.UP_TO_DATE) {
+                        problems.add(update.getRemoteName() + ": " + status);
+                    }
+                }
+            }
+            if (!problems.isEmpty()) {
+                return PushResult.failure(String.join(", ", problems));
+            }
+            log.info("Pushed HEAD to " + remoteUrl + " [" + branch + "]");
+            return PushResult.success();
+        } catch (GitAPIException e) {
+            // Authentication and network failures surface here (often wrapped
+            // TransportExceptions). The message never contains the token —
+            // credentials go through the provider, not the URL.
+            return PushResult.failure("push failed: " + abbreviate(e.getMessage()));
+        }
+    }
+
+    /**
+     * Push with automatic recovery: if the push is rejected (typically
+     * non-fast-forward because the remote branch moved), fetches the remote,
+     * merges {@code origin/<branch>} into HEAD, and retries once.
+     *
+     * <p>Merge conflicts are reported rather than auto-resolved — for config
+     * backups they are rare and should be resolved deliberately.
+     */
+    public PushResult pushWithRecovery(String remoteUrl, String branch,
+                                       String username, String token) throws Exception {
+        PushResult result = push(remoteUrl, branch, username, token);
+        if (result.ok()) {
+            return result;
+        }
+
+        log.warn("Push failed (" + result.detail() + ") — attempting fetch+merge recovery");
+        try {
+            ensureRemote(remoteUrl);
+            CredentialsProvider credentials =
+                    new UsernamePasswordCredentialsProvider(username, token);
+            git.fetch().setRemote("origin").setCredentialsProvider(credentials).call();
+
+            Ref remoteRef = git.getRepository().findRef("refs/remotes/origin/" + branch);
+            if (remoteRef == null) {
+                return result; // remote branch doesn't exist; original error stands
+            }
+
+            MergeResult merge = git.merge().include(remoteRef).call();
+            MergeResult.MergeStatus status = merge.getMergeStatus();
+            log.info("Recovery merge status: " + status);
+            if (status == MergeResult.MergeStatus.CONFLICTING) {
+                return PushResult.failure(
+                        "merge conflict with remote branch — resolve manually in " + workDir);
+            }
+            return push(remoteUrl, branch, username, token);
+        } catch (Exception e) {
+            log.warn("Push recovery failed: " + e.getMessage());
+            return result;
+        }
+    }
+
+    /** Last {@code max} commits reachable from HEAD, newest first. */
+    public List<CommitInfo> recentCommits(int max) throws Exception {
+        List<CommitInfo> commits = new ArrayList<>();
+        Repository repo = git.getRepository();
+        ObjectId head = repo.resolve(Constants.HEAD);
+        if (head == null) {
+            return commits;
+        }
+        try (RevWalk walk = new RevWalk(repo)) {
+            walk.markStart(walk.parseCommit(head));
+            for (RevCommit commit : walk) {
+                if (commits.size() >= max) {
+                    break;
+                }
+                commits.add(new CommitInfo(commit.name(), commit.getShortMessage(),
+                        commit.getCommitTime()));
+            }
+        }
+        return commits;
+    }
+
+    private void ensureRemote(String url) throws IOException {
+        StoredConfig config = git.getRepository().getConfig();
+        if (!url.equals(config.getString("remote", "origin", "url"))) {
+            config.setString("remote", "origin", "url", url);
+            config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*");
+            config.save();
+        }
+    }
+
+    public RepoInfo status() throws Exception {
+        Repository repo = git.getRepository();
+        String branch = repo.getBranch();
+        if ("HEAD".equals(branch)) {
+            branch = null; // detached or unborn
+        }
+
+        String headId = null;
+        String headMsg = null;
+        ObjectId head = repo.resolve(Constants.HEAD);
+        if (head != null) {
+            RevCommit commit = repo.parseCommit(head);
+            headId = commit.name();
+            headMsg = commit.getShortMessage();
+        }
+
+        boolean remoteConfigured = repo.getConfig()
+                .getString("remote", "origin", "url") != null;
+
+        boolean clean = git.status().call().isClean();
+
+        return new RepoInfo(true, branch, headId, headMsg, remoteConfigured, clean);
+    }
+
+    private static String firstLine(String s) {
+        int nl = s.indexOf('\n');
+        return nl < 0 ? s : s.substring(0, nl);
+    }
+
+    private static String abbreviate(String s) {
+        if (s == null) {
+            return "unknown error";
+        }
+        s = s.replaceAll("\\s+", " ").trim();
+        return s.length() > 200 ? s.substring(0, 200) + "…" : s;
+    }
+
+    @Override
+    public synchronized void close() {
+        if (git != null) {
+            git.close();
+            git = null;
+        }
+    }
+}

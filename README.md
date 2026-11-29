@@ -1,0 +1,155 @@
+# McGit
+
+Git-backed backup for Minecraft servers. Each server commits its
+**configuration, scripts, and plugin data files** — never worlds — to a single
+Git repository, one branch per server (`servers/lobby`, `servers/survival`, …).
+
+- **Platforms:** Spigot/Paper, Velocity, BungeeCord/Waterfall
+- **Git engine:** [JGit](https://www.eclipse.org/jgit/) (pure Java — no `git` binary needed on the host)
+- **Secrets:** configurable redaction of passwords/tokens/keys in committed blobs
+
+## Build
+
+Requires JDK 21+ (bytecode targets Java 17).
+
+```bash
+./gradlew build
+```
+
+Outputs (in each module's `build/libs/`):
+
+| File | Deploy to |
+|---|---|
+| `McGit-Bukkit-0.1.0.jar` | `plugins/` on Spigot/Paper |
+| `McGit-Velocity-0.1.0.jar` | `plugins/` on Velocity **3.4/3.5** |
+| `McGit-Bungee-0.1.0.jar` | `plugins/` on BungeeCord/Waterfall |
+
+> Velocity 4.x requires Java 25 and is **not** supported by the current adapter.
+
+## First-run setup
+
+1. Drop the jar in and start the server. McGit creates
+   `plugins/McGit/mcgit.yml` (Bukkit/Bungee) or `plugins/mcgit/mcgit.yml`
+   (Velocity) — **or** on proxies, the proxy-root `plugins/<name>/` folder.
+2. Edit `mcgit.yml`:
+
+   ```yaml
+   repo:
+     url: "https://github.com/you/mcgit-backups.git"
+     branch: "servers/lobby"        # unique per server!
+   git:
+     auto-push: true
+     auto-backup-interval-minutes: 60   # 0 = manual only
+   secrets:
+     mode: strict                  # strict | raw
+   ```
+
+3. Provide a GitHub token, either:
+   - environment variable `MCGIT_GITHUB_TOKEN`, or
+   - a file named `token.local` in the **server root** (gitignored, never committed).
+   Use a fine-grained PAT scoped to the single repo with **Contents: Read and write**.
+
+4. Run `/mcgit backup` (console: `mcgit backup`).
+
+## What gets committed
+
+The git repo root is the **server root** (the folder containing `server.properties`
+/ `velocity.toml` / `config.yml`). Tracked by default:
+
+- `server.properties`, `bukkit.yml`, `spigot.yml`, `paper-*.yml`, `config/`, proxy configs
+- `plugins/<plugin>/` **data/config folders** — the stuff that makes a server *yours*
+
+Excluded by default (see the managed block in the generated `.gitignore`):
+
+- `world*/` — world data (huge, churn-heavy; use a real backup tool for worlds)
+- `plugins/**/*.jar` — plugin binaries
+- `logs/`, `cache/`, `crash-reports/`, `*.log`, `session.lock`
+- `token.local`, `config.local.yml`
+
+Toggles in `mcgit.yml` → `ignore.track-worlds`, `ignore.track-plugin-jars`,
+`ignore.extra-patterns`. Anything you add outside the `# >>> mcgit managed >>>`
+markers in `.gitignore` is preserved.
+
+## Secrets handling
+
+`secrets.mode: strict` (default) rewrites values of secret-looking keys
+(`password`, `token`, `api_key`, `webhook`, `credential`, …) to `********`
+**in the committed blobs only** — files on disk keep real values. Works on
+YAML, `.properties`, JSON, TOML, INI, etc. Extend detection with
+`secrets.extra-key-patterns`.
+
+`secrets.mode: raw` commits file contents verbatim — only for private repos
+you fully trust. The GitHub token is **never** written into the repo
+either way (env var / `token.local` + in-memory credentials only).
+
+## Commands
+
+| Command | Permission | Description |
+|---|---|---|
+| `/mcgit backup` | `mcgit.use` | Save worlds (backends) → commit → push |
+| `/mcgit status` | `mcgit.use` | Branch, HEAD, worktree state, remote |
+| `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
+| `/mcgit last` | `mcgit.use` | Result of the most recent backup |
+| `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml` and reschedule |
+
+Backends save all worlds before committing; proxies skip that step entirely.
+
+## Push rejection recovery
+
+If a push is rejected non-fast-forward (e.g. two machines used the same
+branch), McGit automatically fetches, merges `origin/<branch>` into HEAD, and
+retries once. Merge conflicts are reported, not auto-resolved — resolve them
+in the server directory and re-run `/mcgit backup`.
+
+## Smoke Test Checklist (~5 min)
+
+Verifies the plugin end-to-end on a real server before production use.
+
+1. **Build & deploy** — `./gradlew :bukkit:build`, copy
+   `bukkit/build/libs/McGit-Bukkit-0.1.0.jar` into a test Paper/Spigot
+   server's `plugins/` folder, start it. Confirm `McGit enabled` in console
+   and that `plugins/McGit/mcgit.yml` was generated.
+2. **Create the GitHub repo** — new *private* repo, e.g. `mcgit-backups`.
+   Create a **fine-grained PAT**: Repository access → only that repo,
+   Permissions → **Contents: Read and write**. Copy the token.
+3. **Configure** — edit `plugins/McGit/mcgit.yml`:
+   `repo.url: "https://github.com/<you>/mcgit-backups.git"`,
+   `repo.branch: "servers/test"`. Put the PAT in `token.local` in the
+   **server root** (or set env `MCGIT_GITHUB_TOKEN`).
+4. **Backup** — run `mcgit backup` in console. Expect
+   `Backup complete — pushed`. Check the GitHub repo: branch
+   `servers/test` should contain `server.properties`, `bukkit.yml`,
+   `plugins/McGit/mcgit.yml`, `.gitignore` — and **no** `world/` files.
+5. **Verify commands** — `mcgit status` (branch/HEAD/remote),
+   `mcgit log` (commit listed), `mcgit backup` again →
+   `Nothing to commit.` Then change a config value, backup again → new
+   commit appears in `mcgit log` and on GitHub.
+
+Repeat with `velocity/build/libs/McGit-Velocity-0.1.0.jar` on a Velocity
+3.4/3.5 proxy and `bungee/build/libs/McGit-Bungee-0.1.0.jar` on Waterfall —
+same steps, proxy root instead of server root.
+
+## Architecture
+
+```
+core/       platform-agnostic: McGitCore, GitService (JGit), SecretsScrubber,
+            IgnoreManager, McGitConfig(Loader), WorldSaver, McGitLogger
+bukkit/     Spigot/Paper adapter (plugin.yml, WorldSaver = world.save())
+velocity/   Velocity 3.4/3.5 adapter (velocity-plugin.json, SimpleCommand)
+bungee/     BungeeCord/Waterfall adapter (plugin.yml, Command)
+```
+
+Threading: all JGit I/O runs on a single daemon thread (`mcgit-git`); adapters
+never touch git on the main thread. Reentrancy is guarded — a second
+`/mcgit backup` while one runs returns `ALREADY_RUNNING`.
+
+## Testing
+
+```bash
+./gradlew :core:test
+```
+
+Core tests cover scrubbing, ignore generation, commit/push against local bare
+repos (`file://`), nothing-to-commit detection, commit history, and
+non-fast-forward recovery. Real-server smoke tests (Paper/Velocity/Waterfall +
+GitHub) are the remaining manual verification step.

@@ -1,0 +1,6 @@
+rootProject.name = 'mcgit'
+
+include 'core'
+include 'bukkit'
+include 'velocity'
+include 'bungee'

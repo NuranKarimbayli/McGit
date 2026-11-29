@@ -1,0 +1,172 @@
+package dev.mcgit.core;
+
+import org.yaml.snakeyaml.DumperOptions;
+import org.yaml.snakeyaml.Yaml;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Loads mcgit.yml into {@link McGitConfig} and writes a commented default
+ * config on first run. Tolerant of missing sections and wrong types.
+ */
+public final class McGitConfigLoader {
+
+    private McGitConfigLoader() {
+    }
+
+    /**
+     * @return the loaded config, plus whether the file had to be created.
+     */
+    public static LoadResult loadOrCreate(Path configFile) throws IOException {
+        if (Files.notExists(configFile)) {
+            Files.createDirectories(configFile.getParent());
+            writeDefault(configFile);
+            return new LoadResult(McGitConfig.defaults(), true);
+        }
+        try (InputStream in = Files.newInputStream(configFile)) {
+            Object raw = new Yaml().load(in);
+            return new LoadResult(parse(raw instanceof Map ? castMap(raw) : Map.of()), false);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castMap(Object raw) {
+        return (Map<String, Object>) raw;
+    }
+
+    private static McGitConfig parse(Map<String, Object> root) {
+        McGitConfig.Builder b = McGitConfig.builder();
+
+        Map<String, Object> repo = section(root, "repo");
+        b.repoUrl(str(repo, "url", ""));
+        b.branch(str(repo, "branch", "servers/default"));
+
+        Map<String, Object> git = section(root, "git");
+        b.authorName(str(git, "author-name", "McGit"));
+        b.authorEmail(str(git, "author-email", "mcgit@localhost"));
+        b.commitMessage(str(git, "commit-message", "mcgit backup {timestamp}"));
+        b.autoPush(bool(git, "auto-push", true));
+        b.credentialUsername(str(git, "credential-username", "x-access-token"));
+        b.autoBackupIntervalMinutes(intVal(git, "auto-backup-interval-minutes", 0));
+
+        Map<String, Object> secrets = section(root, "secrets");
+        String mode = str(secrets, "mode", "strict");
+        try {
+            b.secretsMode(McGitConfig.SecretsMode.valueOf(mode.trim().toUpperCase()));
+        } catch (IllegalArgumentException e) {
+            b.secretsMode(McGitConfig.SecretsMode.STRICT);
+        }
+        for (Object p : list(secrets, "extra-key-patterns")) {
+            b.addSecretKeyPattern(String.valueOf(p));
+        }
+
+        Map<String, Object> ignore = section(root, "ignore");
+        b.trackWorlds(bool(ignore, "track-worlds", false));
+        b.trackPluginJars(bool(ignore, "track-plugin-jars", false));
+        for (Object p : list(ignore, "extra-patterns")) {
+            b.addIgnorePattern(String.valueOf(p));
+        }
+
+        Map<String, Object> token = section(root, "token");
+        b.tokenEnvVar(str(token, "env-var", "MCGIT_GITHUB_TOKEN"));
+        b.tokenFile(str(token, "file", "token.local"));
+
+        return b.build();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> section(Map<String, Object> root, String key) {
+        Object v = root.get(key);
+        return v instanceof Map ? (Map<String, Object>) v : Map.of();
+    }
+
+    private static String str(Map<String, Object> map, String key, String def) {
+        Object v = map.get(key);
+        return v == null ? def : String.valueOf(v);
+    }
+
+    private static boolean bool(Map<String, Object> map, String key, boolean def) {
+        Object v = map.get(key);
+        if (v instanceof Boolean) return (Boolean) v;
+        if (v instanceof String) return Boolean.parseBoolean((String) v);
+        return def;
+    }
+
+    private static int intVal(Map<String, Object> map, String key, int def) {
+        Object v = map.get(key);
+        if (v instanceof Number) return ((Number) v).intValue();
+        if (v instanceof String) {
+            try {
+                return Integer.parseInt(((String) v).trim());
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
+        }
+        return def;
+    }
+
+    private static List<?> list(Map<String, Object> map, String key) {
+        Object v = map.get(key);
+        return v instanceof List ? (List<?>) v : List.of();
+    }
+
+    /** Writes a commented default mcgit.yml. */
+    public static void writeDefault(Path configFile) throws IOException {
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        String text = """
+                # McGit configuration — generated %s
+                # Documentation: each server pushes its own branch to a single repo.
+
+                repo:
+                  # GitHub HTTPS remote, e.g. https://github.com/you/mcgit-backups.git
+                  url: ""
+                  # Per-server branch, e.g. servers/lobby, servers/survival, servers/proxy
+                  branch: "servers/default"
+
+                git:
+                  author-name: "McGit"
+                  author-email: "mcgit@localhost"
+                  # {timestamp} is replaced at commit time.
+                  commit-message: "mcgit backup {timestamp}"
+                  # Push to remote after each commit. Set false to only commit locally.
+                  auto-push: true
+                  # Minutes between automatic backups; 0 = manual only (/mcgit backup).
+                  auto-backup-interval-minutes: 0
+                  # Username used with the token for HTTPS auth (any non-empty value works for PATs).
+                  credential-username: "x-access-token"
+
+                secrets:
+                  # strict = redact values of secret-looking keys in the committed blobs.
+                  # raw    = commit file contents verbatim (only for private repos you fully trust).
+                  mode: strict
+                  # Extra regex fragments matched against config keys, e.g. "discord\\\\.gg" style keys.
+                  extra-key-patterns: []
+
+                ignore:
+                  # Also commit world*/ directories (not recommended — huge and churn-heavy).
+                  track-worlds: false
+                  # Also commit plugin .jar binaries (off by default to keep repos lean).
+                  track-plugin-jars: false
+                  # Additional .gitignore patterns, e.g. "plugins/WorldEdit/history/"
+                  extra-patterns: []
+
+                token:
+                  # Resolution order: env var first, then this file (gitignored, never committed).
+                  env-var: "MCGIT_GITHUB_TOKEN"
+                  file: "token.local"
+                """.formatted(stamp);
+        Files.writeString(configFile, text);
+    }
+
+    public record LoadResult(McGitConfig config, boolean created) {
+    }
+}

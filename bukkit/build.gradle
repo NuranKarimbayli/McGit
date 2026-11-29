@@ -1,0 +1,38 @@
+plugins {
+    id 'com.gradleup.shadow'
+}
+
+repositories {
+    maven { url 'https://repo.papermc.io/repository/maven-public/' }
+}
+
+dependencies {
+    implementation project(':core')
+
+    // Last Java-17-era Paper API. Keeps the whole project on release 17 while
+    // remaining compatible with all newer Paper/Spigot servers (api-version
+    // gating in plugin.yml controls runtime compatibility).
+    compileOnly 'io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT'
+}
+
+// Fat jar: bundles core + JGit + SnakeYAML + their transitive deps, with all
+// third-party packages relocated so they cannot clash with Paper's bundled
+// libraries or other plugins.
+shadowJar {
+    archiveBaseName = 'McGit-Bukkit'
+    archiveClassifier = '' // deployable jar: bukkit/build/libs/McGit-Bukkit-0.1.0.jar
+
+    relocate 'org.eclipse.jgit', 'dev.mcgit.libs.jgit'
+    relocate 'org.yaml.snakeyaml', 'dev.mcgit.libs.snakeyaml'
+    relocate 'com.googlecode.javaewah', 'dev.mcgit.libs.javaewah'
+    relocate 'org.apache.hc', 'dev.mcgit.libs.http'
+    relocate 'org.apache.commons.codec', 'dev.mcgit.libs.commonscodec'
+    relocate 'org.slf4j', 'dev.mcgit.libs.slf4j'
+
+    mergeServiceFiles()
+}
+
+// `build` should produce the shaded plugin jar, not just the thin one.
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
+}

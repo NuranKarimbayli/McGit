@@ -1,0 +1,106 @@
+package dev.mcgit.core;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Immutable configuration model for McGit, populated from mcgit.yml.
+ * All fields have safe defaults; see {@link #defaults()}.
+ */
+public final class McGitConfig {
+
+    public enum SecretsMode {
+        /** Redact values of secret-looking keys in committed blobs. */
+        STRICT,
+        /** Commit file contents exactly as they exist on disk (private repos). */
+        RAW
+    }
+
+    public final String repoUrl;
+    public final String branch;
+
+    public final String authorName;
+    public final String authorEmail;
+    public final String commitMessage;
+    public final boolean autoPush;
+    public final String credentialUsername;
+    /** Minutes between automatic backups; 0 disables scheduling. */
+    public final int autoBackupIntervalMinutes;
+
+    public final SecretsMode secretsMode;
+    /** Extra regex fragments matched against config keys, in addition to built-ins. */
+    public final List<String> extraSecretKeyPatterns;
+
+    public final boolean trackWorlds;
+    public final boolean trackPluginJars;
+    public final List<String> extraIgnorePatterns;
+
+    public final String tokenEnvVar;
+    public final String tokenFile;
+
+    private McGitConfig(Builder b) {
+        this.repoUrl = b.repoUrl;
+        this.branch = b.branch;
+        this.authorName = b.authorName;
+        this.authorEmail = b.authorEmail;
+        this.commitMessage = b.commitMessage;
+        this.autoPush = b.autoPush;
+        this.credentialUsername = b.credentialUsername;
+        this.autoBackupIntervalMinutes = b.autoBackupIntervalMinutes;
+        this.secretsMode = b.secretsMode;
+        this.extraSecretKeyPatterns = List.copyOf(b.extraSecretKeyPatterns);
+        this.trackWorlds = b.trackWorlds;
+        this.trackPluginJars = b.trackPluginJars;
+        this.extraIgnorePatterns = List.copyOf(b.extraIgnorePatterns);
+        this.tokenEnvVar = b.tokenEnvVar;
+        this.tokenFile = b.tokenFile;
+    }
+
+    public static McGitConfig defaults() {
+        return builder().build();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    public boolean hasRepoUrl() {
+        return repoUrl != null && !repoUrl.isBlank();
+    }
+
+    public static final class Builder {
+        private String repoUrl = "";
+        private String branch = "servers/default";
+        private String authorName = "McGit";
+        private String authorEmail = "mcgit@localhost";
+        private String commitMessage = "mcgit backup {timestamp}";
+        private boolean autoPush = true;
+        private String credentialUsername = "x-access-token";
+        private int autoBackupIntervalMinutes = 0;
+        private SecretsMode secretsMode = SecretsMode.STRICT;
+        private final List<String> extraSecretKeyPatterns = new ArrayList<>();
+        private boolean trackWorlds = false;
+        private boolean trackPluginJars = false;
+        private final List<String> extraIgnorePatterns = new ArrayList<>();
+        private String tokenEnvVar = "MCGIT_GITHUB_TOKEN";
+        private String tokenFile = "token.local";
+
+        public Builder repoUrl(String v) { this.repoUrl = v; return this; }
+        public Builder branch(String v) { this.branch = v; return this; }
+        public Builder authorName(String v) { this.authorName = v; return this; }
+        public Builder authorEmail(String v) { this.authorEmail = v; return this; }
+        public Builder commitMessage(String v) { this.commitMessage = v; return this; }
+        public Builder autoPush(boolean v) { this.autoPush = v; return this; }
+        public Builder credentialUsername(String v) { this.credentialUsername = v; return this; }
+        public Builder autoBackupIntervalMinutes(int v) { this.autoBackupIntervalMinutes = v; return this; }
+        public Builder secretsMode(SecretsMode v) { this.secretsMode = v; return this; }
+        public Builder addSecretKeyPattern(String v) { this.extraSecretKeyPatterns.add(v); return this; }
+        public Builder trackWorlds(boolean v) { this.trackWorlds = v; return this; }
+        public Builder trackPluginJars(boolean v) { this.trackPluginJars = v; return this; }
+        public Builder addIgnorePattern(String v) { this.extraIgnorePatterns.add(v); return this; }
+        public Builder tokenEnvVar(String v) { this.tokenEnvVar = v; return this; }
+        public Builder tokenFile(String v) { this.tokenFile = v; return this; }
+
+        public McGitConfig build() { return new McGitConfig(this); }
+    }
+}

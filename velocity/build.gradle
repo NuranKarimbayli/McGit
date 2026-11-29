@@ -1,0 +1,35 @@
+plugins {
+    id 'com.gradleup.shadow'
+}
+
+dependencies {
+    implementation project(':core')
+
+    // Velocity 3.4.x API — last Java-17-compatible line (Velocity 4.x requires
+    // Java 25). Compiling against 3.4.0 keeps the plugin loadable on Velocity
+    // 3.4/3.5 servers running Java 17+.
+    compileOnly 'com.velocitypowered:velocity-api:3.4.0'
+}
+
+repositories {
+    maven { url 'https://repo.papermc.io/repository/maven-public/' }
+    maven { url 'https://repo.papermc.io/repository/maven-releases/' }
+}
+
+shadowJar {
+    archiveBaseName = 'McGit-Velocity'
+    archiveClassifier = ''
+
+    relocate 'org.eclipse.jgit', 'dev.mcgit.libs.jgit'
+    relocate 'org.yaml.snakeyaml', 'dev.mcgit.libs.snakeyaml'
+    relocate 'com.googlecode.javaewah', 'dev.mcgit.libs.javaewah'
+    relocate 'org.apache.hc', 'dev.mcgit.libs.http'
+    relocate 'org.apache.commons.codec', 'dev.mcgit.libs.commonscodec'
+    relocate 'org.slf4j', 'dev.mcgit.libs.slf4j'
+
+    mergeServiceFiles()
+}
+
+tasks.named('build') {
+    dependsOn tasks.named('shadowJar')
+}

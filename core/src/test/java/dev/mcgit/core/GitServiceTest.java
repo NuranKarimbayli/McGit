@@ -1,0 +1,232 @@
+package dev.mcgit.core;
+
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.treewalk.TreeWalk;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * End-to-end test of the git pipeline against local repositories only —
+ * no network, no GitHub. The push target is a bare repo accessed via file://,
+ * which exercises the same JGit push code path as HTTPS.
+ */
+class GitServiceTest {
+
+    @TempDir
+    Path workDir;
+
+    @TempDir
+    Path bareDir;
+
+    private static final McGitLogger QUIET = new McGitLogger() {
+        public void debug(String m) { }
+        public void info(String m) { }
+        public void warn(String m) { }
+        public void error(String m) { }
+        public void error(String m, Throwable t) { }
+    };
+
+    private void seedServerFiles() throws Exception {
+        Files.createDirectories(workDir.resolve("world/region"));
+        Files.writeString(workDir.resolve("world/region/r.0.0.mca"), "binary-chunk-data");
+        Files.createDirectories(workDir.resolve("plugins/WorldEdit"));
+        Files.writeString(workDir.resolve("plugins/WorldEdit/config.yml"), "some: config\n");
+        Files.writeString(workDir.resolve("plugins/WorldEdit.jar"), "fake-jar-bytes");
+        Files.writeString(workDir.resolve("server.properties"),
+                "server-port=25565\nrcon.password=sup3rsecret\n");
+        Files.writeString(workDir.resolve("token.local"), "ghp_shouldnevercommit\n");
+    }
+
+    @Test
+    void commitScrubsSecretsAndRespectsGitignore() throws Exception {
+        seedServerFiles();
+        McGitConfig config = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, config);
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+
+        SecretsScrubber scrubber = new SecretsScrubber(config);
+        GitService.CommitResult result = git.commitAll(
+                "test commit", "McGit", "mcgit@test", scrubber);
+
+        assertEquals(GitService.CommitOutcome.COMMITTED, result.outcome());
+        assertNotNull(result.commitId());
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+
+            // Secret value redacted in the committed blob, real file untouched.
+            ObjectId blob = repo.resolve("HEAD:server.properties");
+            assertNotNull(blob);
+            String committed = new String(repo.open(blob).getBytes());
+            assertTrue(committed.contains("rcon.password=********"), committed);
+            assertFalse(committed.contains("sup3rsecret"), committed);
+            assertTrue(Files.readString(workDir.resolve("server.properties"))
+                    .contains("sup3rsecret"), "working tree must keep the real secret");
+
+            // Ignored paths are absent from the commit.
+            assertNull(TreeWalk.forPath(repo, "world/region/r.0.0.mca",
+                    repo.resolve("HEAD^{tree}")));
+            assertNull(TreeWalk.forPath(repo, "plugins/WorldEdit.jar",
+                    repo.resolve("HEAD^{tree}")));
+            assertNull(TreeWalk.forPath(repo, "token.local",
+                    repo.resolve("HEAD^{tree}")));
+
+            // Tracked config made it in.
+            assertNotNull(TreeWalk.forPath(repo, "plugins/WorldEdit/config.yml",
+                    repo.resolve("HEAD^{tree}")));
+            assertNotNull(TreeWalk.forPath(repo, ".gitignore",
+                    repo.resolve("HEAD^{tree}")));
+        } finally {
+            git.close();
+        }
+    }
+
+    @Test
+    void secondCommitWithNoChangesIsANoOp() throws Exception {
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("first", "A", "a@a", scrubber).outcome());
+        assertEquals(GitService.CommitOutcome.NOTHING_TO_COMMIT,
+                git.commitAll("second", "A", "a@a", scrubber).outcome());
+        git.close();
+    }
+
+    @Test
+    void pushToLocalBareRepo() throws Exception {
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        Git bare = Git.init().setBare(true).setDirectory(bareDir.toFile()).call();
+        bare.close();
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/prod");
+        git.ensureBranch("servers/prod");
+        git.commitAll("push me", "A", "a@a",
+                new SecretsScrubber(McGitConfig.defaults()));
+
+        String remoteUrl = bareDir.toUri().toString();
+        GitService.PushResult push = git.push(remoteUrl, "servers/prod", "user", "token");
+        assertTrue(push.ok(), push.detail());
+        git.close();
+
+        // Verify the bare repo actually has the branch.
+        try (Git verify = Git.open(bareDir.toFile())) {
+            ObjectId ref = verify.getRepository().resolve("refs/heads/servers/prod");
+            assertNotNull(ref, "bare repo should contain pushed branch");
+        }
+    }
+
+    @Test
+    void recentCommitsReturnsHistory() throws Exception {
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+
+        git.commitAll("first commit", "A", "a@a", scrubber);
+        Files.writeString(workDir.resolve("extra.txt"), "more\n");
+        git.commitAll("second commit", "A", "a@a", scrubber);
+
+        var commits = git.recentCommits(10);
+        assertEquals(2, commits.size());
+        assertEquals("second commit", commits.get(0).message());
+        assertEquals("first commit", commits.get(1).message());
+        assertEquals(7, commits.get(0).shortId().length());
+        git.close();
+    }
+
+    /**
+     * Simulates two servers on the same branch: A pushes c1, B clones,
+     * A pushes c2 on top, then B commits cB on the older base — plain push is
+     * rejected non-fast-forward, recovery fetches + merges + retries, and the
+     * push succeeds with a merge commit on the remote tip.
+     */
+    @Test
+    void pushRecoveryMergesDivergentHistories(@TempDir Path secondWorkDir) throws Exception {
+        // --- Server A: first commit + push ---
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        Git bare = Git.init().setBare(true).setDirectory(bareDir.toFile()).call();
+        bare.close();
+        String remoteUrl = bareDir.toUri().toString();
+
+        GitService gitA = new GitService(workDir, QUIET);
+        gitA.open(true, "servers/shared");
+        gitA.ensureBranch("servers/shared");
+        gitA.commitAll("server A config 1", "A", "a@a",
+                new SecretsScrubber(McGitConfig.defaults()));
+        assertTrue(gitA.push(remoteUrl, "servers/shared", "u", "t").ok());
+
+        // --- Server B: "clone" via fetch + checkout ---
+        try (Git gitB = Git.init().setDirectory(secondWorkDir.toFile()).call()) {
+            var config = gitB.getRepository().getConfig();
+            config.setString("remote", "origin", "url", remoteUrl);
+            config.setString("remote", "origin", "fetch", "+refs/heads/*:refs/remotes/origin/*");
+            config.save();
+            gitB.fetch().setRemote("origin").call();
+
+            Ref remoteBranch = gitB.getRepository().findRef("refs/remotes/origin/servers/shared");
+            assertNotNull(remoteBranch);
+            gitB.checkout().setName("servers/shared")
+                    .setStartPoint("refs/remotes/origin/servers/shared")
+                    .setCreateBranch(true).call();
+        }
+
+        // --- A moves ahead again while B is unaware ---
+        Files.writeString(workDir.resolve("a-only.txt"), "A second change\n");
+        gitA.commitAll("server A config 2", "A", "a@a",
+                new SecretsScrubber(McGitConfig.defaults()));
+        assertTrue(gitA.push(remoteUrl, "servers/shared", "u", "t").ok());
+
+        // --- B commits on the stale base, push rejected, recovery merges ---
+        Files.writeString(secondWorkDir.resolve("b-only.txt"), "B change\n");
+        IgnoreManager.ensure(secondWorkDir, McGitConfig.defaults());
+
+        GitService svcB = new GitService(secondWorkDir, QUIET);
+        svcB.open(false, null);
+        svcB.ensureIdentity("B", "b@b");
+        GitService.CommitResult c = svcB.commitAll("server B config", "B", "b@b",
+                new SecretsScrubber(McGitConfig.defaults()));
+        assertEquals(GitService.CommitOutcome.COMMITTED, c.outcome());
+
+        GitService.PushResult plain = svcB.push(remoteUrl, "servers/shared", "u", "t");
+        assertFalse(plain.ok(), "plain push should be rejected non-fast-forward");
+
+        GitService.PushResult recovered = svcB.pushWithRecovery(
+                remoteUrl, "servers/shared", "u", "t");
+        assertTrue(recovered.ok(), recovered.detail());
+        svcB.close();
+        gitA.close();
+
+        // Bare repo tip should be a merge commit containing both parents.
+        try (Git verify = Git.open(bareDir.toFile())) {
+            Repository repo = verify.getRepository();
+            RevCommit tip = repo.parseCommit(repo.resolve("refs/heads/servers/shared"));
+            assertEquals(2, tip.getParentCount(), "expected a merge commit on the remote tip");
+        }
+    }
+}
