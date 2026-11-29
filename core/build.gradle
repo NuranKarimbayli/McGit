@@ -8,6 +8,10 @@ dependencies {
 
     // YAML for mcgit.yml parsing / default config generation.
     api 'org.yaml:snakeyaml:2.2'
+
+    // JGit logs through slf4j-api; without a provider it prints "No SLF4J
+    // providers" warnings on every git operation. NOP keeps servers quiet.
+    api 'org.slf4j:slf4j-nop:2.0.17'
 }
 
 dependencies {
