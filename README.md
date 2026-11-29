@@ -1,8 +1,22 @@
-# McGit
+<p align="center">
+  <img src="icon.png" alt="McGit" width="128">
+</p>
 
-Git-backed backup for Minecraft servers. Each server commits its
-**configuration, scripts, and plugin data files** — never worlds — to a single
-Git repository, one branch per server (`servers/lobby`, `servers/survival`, …).
+<h1 align="center">McGit</h1>
+
+<p align="center">
+  Git-backed backup for Minecraft servers. Each server commits its
+  <strong>configuration, scripts, and plugin data files</strong> — never worlds —
+  to a single Git repository, one branch per server
+  (<code>servers/lobby</code>, <code>servers/survival</code>, …).
+</p>
+
+<p align="center">
+  <a href="#build">Build</a> ·
+  <a href="#first-run-setup">Setup</a> ·
+  <a href="#smoke-test-checklist-5-min">Smoke test</a> ·
+  <a href="#commands">Commands</a>
+</p>
 
 - **Platforms:** Spigot/Paper, Velocity, BungeeCord/Waterfall
 - **Git engine:** [JGit](https://www.eclipse.org/jgit/) (pure Java — no `git` binary needed on the host)
