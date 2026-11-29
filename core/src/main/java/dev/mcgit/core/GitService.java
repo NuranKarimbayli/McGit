@@ -20,10 +20,13 @@ import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.dircache.DirCache;
+import org.eclipse.jgit.dircache.DirCacheEditor;
 import org.eclipse.jgit.dircache.DirCacheEntry;
+import org.eclipse.jgit.ignore.IgnoreNode;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -175,6 +178,11 @@ public final class GitService implements Closeable {
         git.add().addFilepattern(".").call();
 
         Repository repo = git.getRepository();
+        int untracked = untrackIgnoredFiles(repo);
+        if (untracked > 0) {
+            log.info("Untracked " + untracked + " file(s) now covered by .gitignore"
+                    + " (kept on disk, removed from commits)");
+        }
 
         if (scrubber != null && scrubber.isActive()) {
             applyScrub(repo, scrubber);
@@ -202,6 +210,76 @@ public final class GitService implements Closeable {
         log.info("Committed " + commit.name().substring(0, 7) + " — " + firstLine(message)
                 + " (" + ms + "ms)");
         return CommitResult.committed(commit.name());
+    }
+
+    /**
+     * Removes index entries that match {@code .gitignore} rules.
+     *
+     * <p>{@code .gitignore} only applies to <em>untracked</em> files — once
+     * {@code libraries/}, {@code server.jar} etc. were committed they stay in
+     * the index forever and keep being committed and pushed. This drops them
+     * from the index (worktree untouched, like {@code git rm --cached}) so the
+     * next commit records the deletion and they stop being uploaded.
+     *
+     * @return number of index entries removed
+     */
+    private int untrackIgnoredFiles(Repository repo) throws IOException {
+        Path gitignore = workDir.resolve(".gitignore");
+        if (!Files.isRegularFile(gitignore)) {
+            return 0;
+        }
+        IgnoreNode node = new IgnoreNode();
+        try (InputStream in = Files.newInputStream(gitignore)) {
+            node.parse(in);
+        }
+
+        DirCache dc = repo.readDirCache();
+        List<String> toRemove = new ArrayList<>();
+        for (int i = 0; i < dc.getEntryCount(); i++) {
+            String path = dc.getEntry(i).getPathString();
+            if (isIgnored(node, path)) {
+                toRemove.add(path);
+            }
+        }
+        if (toRemove.isEmpty()) {
+            return 0;
+        }
+
+        DirCache locked = repo.lockDirCache();
+        try {
+            DirCacheEditor editor = locked.editor();
+            for (String path : toRemove) {
+                editor.add(new DirCacheEditor.DeletePath(path));
+            }
+            editor.finish();
+            locked.write();
+            if (!locked.commit()) {
+                throw new IOException("Failed to write git index after untracking ignored files");
+            }
+        } finally {
+            locked.unlock();
+        }
+        return toRemove.size();
+    }
+
+    /**
+     * Whether {@code path} is ignored, checking the file itself and every
+     * ancestor directory — dir-only patterns like {@code libraries/} ignore
+     * all descendants, which a single-path check would miss.
+     */
+    private static boolean isIgnored(IgnoreNode node, String path) {
+        if (node.isIgnored(path, false) == IgnoreNode.MatchResult.IGNORED) {
+            return true;
+        }
+        int idx = path.indexOf('/');
+        while (idx >= 0) {
+            String dir = path.substring(0, idx);
+            if (node.isIgnored(dir, true) == IgnoreNode.MatchResult.IGNORED) {
+                return true;
+            }
+            idx = path.indexOf('/', idx + 1);
+        }
+        return false;
     }
 
     /**

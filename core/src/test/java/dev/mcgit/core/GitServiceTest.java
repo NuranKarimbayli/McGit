@@ -192,6 +192,103 @@ class GitServiceTest {
         reopened.close();
     }
 
+    /** Runtime artifacts must never enter a commit under default ignores. */
+    @Test
+    void runtimeArtifactsAreNeverCommitted() throws Exception {
+        Files.writeString(workDir.resolve("server.properties"), "server-port=25565\n");
+        Files.writeString(workDir.resolve("server.jar"), "fake-server-jar");
+        Files.createDirectories(workDir.resolve("libraries/com/example"));
+        Files.writeString(workDir.resolve("libraries/com/example/lib.jar"), "lib");
+        Files.createDirectories(workDir.resolve("versions/1.20.4"));
+        Files.writeString(workDir.resolve("versions/1.20.4/server.jar"), "ver");
+        Files.createDirectories(workDir.resolve("cache/mojang"));
+        Files.writeString(workDir.resolve("cache/mojang/blob"), "cache");
+        Files.createDirectories(workDir.resolve("logs"));
+        Files.writeString(workDir.resolve("logs/latest.log"), "log");
+
+        McGitConfig config = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, config);
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        git.commitAll("runtime files", "A", "a@a",
+                new SecretsScrubber(config));
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            for (String p : new String[]{
+                    "server.jar", "libraries/com/example/lib.jar",
+                    "versions/1.20.4/server.jar", "cache/mojang/blob", "logs/latest.log"}) {
+                assertNull(TreeWalk.forPath(repo, p, repo.resolve("HEAD^{tree}")),
+                        p + " must not be committed");
+            }
+            assertNotNull(TreeWalk.forPath(repo, "server.properties",
+                    repo.resolve("HEAD^{tree}")));
+        } finally {
+            git.close();
+        }
+    }
+
+    /**
+     * Regression: files committed BEFORE .gitignore covered them (e.g. an
+     * upgrade from an old version) must be dropped from the index on the next
+     * backup — kept on disk, removed from commits — or they keep being
+     * uploaded forever.
+     */
+    @Test
+    void previouslyTrackedIgnoredFilesAreUntracked() throws Exception {
+        // Phase 1: no .gitignore — everything gets committed, like an old
+        // McGit version or a hand-made repo would have done.
+        Files.createDirectories(workDir.resolve("libraries/com/example"));
+        Files.writeString(workDir.resolve("libraries/com/example/lib.jar"), "lib-bytes");
+        Files.writeString(workDir.resolve("server.jar"), "server-jar-bytes");
+        Files.writeString(workDir.resolve("server.properties"), "server-port=25565\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("before ignores", "A", "a@a", scrubber).outcome());
+
+        try (Git check = Git.open(workDir.toFile())) {
+            assertNotNull(TreeWalk.forPath(check.getRepository(), "libraries/com/example/lib.jar",
+                    check.getRepository().resolve("HEAD^{tree}")),
+                    "sanity: lib.jar should be tracked after first commit");
+        }
+
+        // Phase 2: .gitignore now exists (as after upgrading McGit) — the next
+        // commit must record the untracking.
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+        GitService.CommitResult second = git.commitAll("after ignores", "A", "a@a", scrubber);
+        assertEquals(GitService.CommitOutcome.COMMITTED, second.outcome());
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            assertNull(TreeWalk.forPath(repo, "libraries/com/example/lib.jar",
+                    repo.resolve("HEAD^{tree}")), "lib.jar must be untracked");
+            assertNull(TreeWalk.forPath(repo, "server.jar",
+                    repo.resolve("HEAD^{tree}")), "server.jar must be untracked");
+            assertNotNull(TreeWalk.forPath(repo, "server.properties",
+                    repo.resolve("HEAD^{tree}")));
+        } finally {
+            git.close();
+        }
+
+        // Files must still exist on disk.
+        assertTrue(Files.isRegularFile(workDir.resolve("libraries/com/example/lib.jar")));
+        assertTrue(Files.isRegularFile(workDir.resolve("server.jar")));
+
+        // And a third commit must not resurrect them.
+        GitService git2 = new GitService(workDir, QUIET);
+        git2.open(false, null);
+        assertEquals(GitService.CommitOutcome.NOTHING_TO_COMMIT,
+                git2.commitAll("third", "A", "a@a",
+                        new SecretsScrubber(McGitConfig.defaults())).outcome());
+        git2.close();
+    }
+
     @Test
     void pushToLocalBareRepo() throws Exception {
         seedServerFiles();
