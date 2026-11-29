@@ -61,6 +61,7 @@ public final class McGitConfigLoader {
         b.authorEmail(str(git, "author-email", "mcgit@localhost"));
         b.commitMessage(str(git, "commit-message", "mcgit backup {timestamp}"));
         b.autoPush(bool(git, "auto-push", true));
+        b.backupOnShutdown(bool(git, "backup-on-shutdown", true));
         b.credentialUsername(str(git, "credential-username", "x-access-token"));
         // Clamp: negative values would crash platform schedulers at enable.
         b.autoBackupIntervalMinutes(Math.max(0, intVal(git, "auto-backup-interval-minutes", 0)));
@@ -146,6 +147,8 @@ public final class McGitConfigLoader {
                   commit-message: "mcgit backup {timestamp}"
                   # Push to remote after each commit. Set false to only commit locally.
                   auto-push: true
+                  # Run one final backup when the server shuts down (/stop, restart).
+                  backup-on-shutdown: true
                   # Minutes between automatic backups; 0 = manual only (/mcgit backup).
                   auto-backup-interval-minutes: 0
                   # Username used with the token for HTTPS auth (any non-empty value works for PATs).

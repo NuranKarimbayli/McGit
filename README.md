@@ -54,6 +54,7 @@ Outputs (in each module's `build/libs/`):
    git:
      auto-push: true
      auto-backup-interval-minutes: 60   # 0 = manual only
+     backup-on-shutdown: true           # final backup on /stop (bounded ~12s)
    secrets:
      mode: strict                  # strict | raw
    ```
@@ -79,6 +80,8 @@ Excluded by default (see the managed block in the generated `.gitignore`):
 - `plugins/**/*.jar` — plugin binaries
 - `logs/`, `cache/`, `crash-reports/`, `*.log`, `session.lock`
 - `token.local`, `config.local.yml`
+- `/*.jar` (server binaries), `libraries/`, `versions/`, `.paper/`,
+  `forwarding.secret` (Velocity)
 
 Toggles in `mcgit.yml` → `ignore.track-worlds`, `ignore.track-plugin-jars`,
 `ignore.extra-patterns`. Anything you add outside the `# >>> mcgit managed >>>`
@@ -107,6 +110,16 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml` and reschedule |
 
 Backends save all worlds before committing; proxies skip that step entirely.
+
+### Shutdown backup
+
+With `git.backup-on-shutdown: true` (default), McGit runs one final backup
+during plugin shutdown — on `/stop`, restart, or crash-free disable — before
+the git thread is torn down. If a backup is already running it waits for that
+one instead of duplicating it; if the tree is clean it exits without an empty
+commit. The wait is bounded (~12 s) so shutdown is never hung by a slow push;
+anything unfinished is picked up by stale-lock cleanup on next start. Set to
+`false` to disable.
 
 ## Push rejection recovery
 

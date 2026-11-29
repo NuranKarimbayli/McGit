@@ -23,6 +23,8 @@ public final class McGitConfig {
     public final String authorEmail;
     public final String commitMessage;
     public final boolean autoPush;
+    /** Run one final backup during plugin shutdown before the core closes. */
+    public final boolean backupOnShutdown;
     public final String credentialUsername;
     /** Minutes between automatic backups; 0 disables scheduling. */
     public final int autoBackupIntervalMinutes;
@@ -45,6 +47,7 @@ public final class McGitConfig {
         this.authorEmail = b.authorEmail;
         this.commitMessage = b.commitMessage;
         this.autoPush = b.autoPush;
+        this.backupOnShutdown = b.backupOnShutdown;
         this.credentialUsername = b.credentialUsername;
         this.autoBackupIntervalMinutes = b.autoBackupIntervalMinutes;
         this.secretsMode = b.secretsMode;
@@ -75,6 +78,7 @@ public final class McGitConfig {
         private String authorEmail = "mcgit@localhost";
         private String commitMessage = "mcgit backup {timestamp}";
         private boolean autoPush = true;
+        private boolean backupOnShutdown = true;
         private String credentialUsername = "x-access-token";
         private int autoBackupIntervalMinutes = 0;
         private SecretsMode secretsMode = SecretsMode.STRICT;
@@ -91,6 +95,7 @@ public final class McGitConfig {
         public Builder authorEmail(String v) { this.authorEmail = v; return this; }
         public Builder commitMessage(String v) { this.commitMessage = v; return this; }
         public Builder autoPush(boolean v) { this.autoPush = v; return this; }
+        public Builder backupOnShutdown(boolean v) { this.backupOnShutdown = v; return this; }
         public Builder credentialUsername(String v) { this.credentialUsername = v; return this; }
         public Builder autoBackupIntervalMinutes(int v) { this.autoBackupIntervalMinutes = v; return this; }
         public Builder secretsMode(SecretsMode v) { this.secretsMode = v; return this; }

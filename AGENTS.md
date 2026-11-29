@@ -37,6 +37,11 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
   adapter-side (threading differs per platform): Bukkit `runTaskTimer` on main
   thread (WorldSaver safety), Velocity `Scheduler.buildTask`, Bungee
   `TaskScheduler.schedule`.
+- `git.backup-on-shutdown` (default true): adapters call `McGitCore
+  .shutdownBackup()` in their disable hook BEFORE `close()`. It waits on the
+  `busy` flag (covers the world-save phase too — `lastResult` is written
+  before `busy=false` for this reason) or runs `backupNow()` itself, bounded
+  at 12 s.
 - `/mcgit log [n]` on all adapters → `McGitCore.log()` → `GitService.recentCommits`.
 - Push recovery: `GitService.pushWithRecovery` = push → on failure fetch +
   merge `origin/<branch>` → retry once. Conflicts abort the merge (hard reset)

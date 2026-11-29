@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class McGitCore implements Closeable {
 
     private static final long SHUTDOWN_AWAIT_SECONDS = 15;
+    /** Max seconds shutdownBackup() blocks waiting for the git thread. */
+    private static final long SHUTDOWN_BACKUP_AWAIT_SECONDS = 12;
 
     private final Path serverRoot;
     private final Path configFile;
@@ -132,15 +134,18 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(
                     BackupResult.of(BackupResult.Status.FAILED, "world save failed: " + t));
         }
+        CompletableFuture<BackupResult> future;
         try {
-            return CompletableFuture
+            future = CompletableFuture
                     .supplyAsync(this::doBackup, executor)
                     .handle((result, error) -> {
-                        busy.set(false);
                         BackupResult r = error != null
                                 ? BackupResult.of(BackupResult.Status.FAILED, String.valueOf(error))
                                 : result;
+                        // lastResult BEFORE busy=false: shutdownBackup() waits on
+                        // the busy flag and must see the fresh result.
                         lastResult = r;
+                        busy.set(false);
                         return r;
                     });
         } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -148,6 +153,80 @@ public final class McGitCore implements Closeable {
             busy.set(false);
             return CompletableFuture.completedFuture(
                     BackupResult.of(BackupResult.Status.SHUTTING_DOWN));
+        }
+        return future;
+    }
+
+    /**
+     * Runs (or waits for) one final backup during plugin shutdown.
+     *
+     * <p>Called by adapters from their disable hook <em>before</em>
+     * {@link #close()}. Behavior:
+     * <ul>
+     *   <li>No-op (returns {@code null}) when {@code backup-on-shutdown} is
+     *       disabled, the core isn't running, or shutdown already began.</li>
+     *   <li>If a backup is already in flight, waits for it rather than
+     *       starting a second one — the in-flight backup already includes
+     *       commit+push, so nothing is lost.</li>
+     *   <li>Blocks the caller up to {@value #SHUTDOWN_BACKUP_AWAIT_SECONDS}
+     *       seconds. Adapters call this on their shutdown path where a
+     *       bounded stall is acceptable; {@link #close()} still enforces its
+     *       own grace window afterwards.</li>
+     * </ul>
+     *
+     * @return the backup result, or {@code null} if skipped/timed out
+     */
+    public BackupResult shutdownBackup() {
+        McGitConfig cfg = config;
+        if (cfg == null || !cfg.backupOnShutdown || shutdown || !started) {
+            return null;
+        }
+        if (busy.get()) {
+            // A backup is already in flight (possibly still in the world-save
+            // phase on another thread). Wait for it — it already includes
+            // commit+push, so nothing is lost by not starting another.
+            logger.info("Shutdown: waiting for in-flight backup to finish…");
+            long deadline = System.nanoTime()
+                    + TimeUnit.SECONDS.toNanos(SHUTDOWN_BACKUP_AWAIT_SECONDS);
+            while (busy.get() && System.nanoTime() < deadline) {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            if (busy.get()) {
+                logger.warn("Shutdown backup did not finish within "
+                        + SHUTDOWN_BACKUP_AWAIT_SECONDS + "s — proceeding with shutdown");
+                return null;
+            }
+            BackupResult r = lastResult;
+            if (r != null) {
+                logger.info("Shutdown backup " + r.status()
+                        + (r.detail() != null ? " — " + r.detail() : ""));
+            }
+            return r;
+        }
+        logger.info("Shutdown: running final backup…");
+        CompletableFuture<BackupResult> future = backupNow();
+        try {
+            BackupResult result = future.get(SHUTDOWN_BACKUP_AWAIT_SECONDS, TimeUnit.SECONDS);
+            if (result != null) {
+                logger.info("Shutdown backup " + result.status()
+                        + (result.detail() != null ? " — " + result.detail() : ""));
+            }
+            return result;
+        } catch (java.util.concurrent.TimeoutException e) {
+            logger.warn("Shutdown backup did not finish within "
+                    + SHUTDOWN_BACKUP_AWAIT_SECONDS + "s — proceeding with shutdown");
+            return null;
+        } catch (java.util.concurrent.ExecutionException e) {
+            logger.warn("Shutdown backup failed: " + e.getMessage());
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         }
     }
 

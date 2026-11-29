@@ -96,6 +96,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             autoBackupTask = null;
         }
         if (core != null) {
+            // Final backup (bounded) before the git thread is torn down.
+            core.shutdownBackup();
             core.close();
             core = null;
         }
