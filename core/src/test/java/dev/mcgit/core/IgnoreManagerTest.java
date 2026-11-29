@@ -25,6 +25,27 @@ class IgnoreManagerTest {
     }
 
     @Test
+    void defaultsExcludeServerRuntimeArtifacts() {
+        // Regression: server.jar (58 MB) and Paper's libraries/ were being
+        // committed before these patterns existed.
+        List<String> patterns = IgnoreManager.managedPatterns(McGitConfig.defaults());
+        for (String p : List.of("/*.jar", "libraries/", "versions/", ".paper/", "forwarding.secret")) {
+            assertTrue(patterns.contains(p), "missing default ignore: " + p);
+        }
+    }
+
+    @Test
+    void tokenFilePatternSkippedForUnsafePaths() {
+        McGitConfig cfg = McGitConfig.builder()
+                .tokenFile("C:\\secrets\\token.txt").build();
+        assertFalse(IgnoreManager.managedPatterns(cfg).contains("C:\\secrets\\token.txt"));
+
+        McGitConfig nested = McGitConfig.builder()
+                .tokenFile("plugins/McGit/token.local").build();
+        assertTrue(IgnoreManager.managedPatterns(nested).contains("plugins/McGit/token.local"));
+    }
+
+    @Test
     void togglesRespectConfig() {
         McGitConfig cfg = McGitConfig.builder()
                 .trackWorlds(true).trackPluginJars(true).build();

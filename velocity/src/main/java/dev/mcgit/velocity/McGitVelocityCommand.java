@@ -121,11 +121,11 @@ final class McGitVelocityCommand implements SimpleCommand {
             return "<gray>No git repository yet — run <white>/mcgit backup <gray>to initialize.";
         }
         StringBuilder sb = new StringBuilder("<gray>Branch: <white>")
-                .append(info.branch() == null ? "(none)" : info.branch());
+                .append(info.branch() == null ? "(none)" : esc(info.branch()));
         if (info.headCommitId() != null) {
             sb.append("\n<gray>HEAD: <white>")
                     .append(info.headCommitId(), 0, Math.min(7, info.headCommitId().length()))
-                    .append(" <dark_gray>").append(info.headCommitMessage());
+                    .append(" <dark_gray>").append(esc(info.headCommitMessage()));
         }
         sb.append("\n<gray>Worktree: ")
                 .append(info.hasUncommittedChanges() ? "<yellow>uncommitted changes" : "<green>clean");
@@ -141,10 +141,15 @@ final class McGitVelocityCommand implements SimpleCommand {
         StringBuilder sb = new StringBuilder("<gray>Recent commits:\n");
         for (CommitInfo c : commits) {
             sb.append("<white>").append(c.shortId())
-                    .append(" <dark_gray>").append(c.message().lines().findFirst().orElse(""))
+                    .append(" <dark_gray>").append(esc(c.message().lines().findFirst().orElse("")))
                     .append('\n');
         }
         return sb.toString().stripTrailing();
+    }
+
+    /** Escapes MiniMessage metacharacters in git-derived text (commit messages). */
+    private static String esc(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("<", "\\<");
     }
 
     private static String safe(String s) {

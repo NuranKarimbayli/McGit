@@ -2,6 +2,8 @@ package dev.mcgit.core;
 
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.MergeResult;
+import org.eclipse.jgit.api.ResetCommand;
+import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
@@ -26,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Thin wrapper around JGit scoped to a single working tree (the server root).
@@ -72,6 +75,34 @@ public final class GitService implements Closeable {
         } else {
             throw new IOException("No git repository found at " + workDir);
         }
+        clearStaleLocks();
+    }
+
+    /**
+     * Removes leftover {@code *.lock} files under {@code .git}. If the server
+     * was stopped (or the git thread killed) mid-operation, JGit leaves lock
+     * files behind and every subsequent operation fails with "cannot lock".
+     * Runs on the single git thread before any repository work, so deleting
+     * them is safe — this plugin is the sole user of the repository.
+     */
+    private void clearStaleLocks() {
+        Path gitDir = workDir.resolve(".git");
+        if (!Files.isDirectory(gitDir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(gitDir)) {
+            walk.filter(p -> p.getFileName().toString().endsWith(".lock"))
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                            log.debug("Removed stale lock " + p.getFileName());
+                        } catch (IOException ignored) {
+                            // Best effort — JGit will report the lock if it persists.
+                        }
+                    });
+        } catch (IOException e) {
+            log.warn("Could not scan for stale git locks: " + e.getMessage());
+        }
     }
 
     public boolean isOpen() {
@@ -110,7 +141,9 @@ public final class GitService implements Closeable {
      */
     public void ensureIdentity(String name, String email) throws IOException {
         StoredConfig config = git.getRepository().getConfig();
-        if (!name.equals(config.getString("user", null, "name"))) {
+        boolean nameOk = name.equals(config.getString("user", null, "name"));
+        boolean emailOk = email.equals(config.getString("user", null, "email"));
+        if (!nameOk || !emailOk) {
             config.setString("user", null, "name", name);
             config.setString("user", null, "email", email);
             config.save();
@@ -281,7 +314,12 @@ public final class GitService implements Closeable {
             ensureRemote(remoteUrl);
             CredentialsProvider credentials =
                     new UsernamePasswordCredentialsProvider(username, token);
-            git.fetch().setRemote("origin").setCredentialsProvider(credentials).call();
+            // Fetch only the branch we need — avoids pulling every branch on
+            // large shared repositories.
+            git.fetch().setRemote("origin")
+                    .setRefSpecs(new RefSpec("+refs/heads/" + branch
+                            + ":refs/remotes/origin/" + branch))
+                    .setCredentialsProvider(credentials).call();
 
             Ref remoteRef = git.getRepository().findRef("refs/remotes/origin/" + branch);
             if (remoteRef == null) {
@@ -292,6 +330,7 @@ public final class GitService implements Closeable {
             MergeResult.MergeStatus status = merge.getMergeStatus();
             log.info("Recovery merge status: " + status);
             if (status == MergeResult.MergeStatus.CONFLICTING) {
+                abortMerge();
                 return PushResult.failure(
                         "merge conflict with remote branch — resolve manually in " + workDir);
             }
@@ -299,6 +338,27 @@ public final class GitService implements Closeable {
         } catch (Exception e) {
             log.warn("Push recovery failed: " + e.getMessage());
             return result;
+        }
+    }
+
+    /**
+     * Aborts an in-progress merge after a conflict: hard-resets index and
+     * worktree to HEAD and removes merge state files. Without this, the repo
+     * stays in MERGING state and every later backup fails on unmerged paths.
+     * The window between merge and abort is milliseconds on the git thread.
+     */
+    private void abortMerge() {
+        try {
+            git.reset().setMode(ResetCommand.ResetType.HARD).call();
+        } catch (Exception e) {
+            log.warn("Merge abort (reset) failed: " + e.getMessage());
+        }
+        Path gitDir = workDir.resolve(".git");
+        for (String name : new String[]{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"}) {
+            try {
+                Files.deleteIfExists(gitDir.resolve(name));
+            } catch (IOException ignored) {
+            }
         }
     }
 
@@ -333,6 +393,16 @@ public final class GitService implements Closeable {
     }
 
     public RepoInfo status() throws Exception {
+        return status(null);
+    }
+
+    /**
+     * Repository status. When a scrubber is supplied, files whose worktree
+     * content differs from the index <em>only</em> by secret redaction are not
+     * counted as modified — otherwise STRICT mode would report the worktree
+     * dirty forever after every commit.
+     */
+    public RepoInfo status(SecretsScrubber scrubber) throws Exception {
         Repository repo = git.getRepository();
         String branch = repo.getBranch();
         if ("HEAD".equals(branch)) {
@@ -351,9 +421,43 @@ public final class GitService implements Closeable {
         boolean remoteConfigured = repo.getConfig()
                 .getString("remote", "origin", "url") != null;
 
-        boolean clean = git.status().call().isClean();
+        Status st = git.status().call();
+        boolean clean = st.isClean()
+                || (scrubber != null && scrubber.isActive()
+                        && onlySecretDiffs(st, repo, scrubber));
 
-        return new RepoInfo(true, branch, headId, headMsg, remoteConfigured, clean);
+        return new RepoInfo(true, branch, headId, headMsg, remoteConfigured, !clean);
+    }
+
+    /**
+     * True when every "modified" path's worktree file, after scrubbing, hashes
+     * to the same blob as the index — i.e. the only difference is redaction.
+     * Any other change category (added/removed/untracked/conflicting/changed)
+     * means genuinely dirty.
+     */
+    private boolean onlySecretDiffs(Status st, Repository repo, SecretsScrubber scrubber)
+            throws IOException {
+        if (!st.getAdded().isEmpty() || !st.getRemoved().isEmpty()
+                || !st.getMissing().isEmpty() || !st.getUntracked().isEmpty()
+                || !st.getConflicting().isEmpty() || !st.getChanged().isEmpty()) {
+            return false;
+        }
+        DirCache dc = repo.readDirCache();
+        try (ObjectInserter inserter = repo.newObjectInserter()) {
+            for (String path : st.getModified()) {
+                DirCacheEntry entry = dc.getEntry(path);
+                Path file = workDir.resolve(path);
+                if (entry == null || !Files.isRegularFile(file)) {
+                    return false;
+                }
+                byte[] scrubbed = scrubber.scrub(path, Files.readAllBytes(file));
+                if (!entry.getObjectId().equals(
+                        inserter.idFor(Constants.OBJ_BLOB, scrubbed))) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static String firstLine(String s) {

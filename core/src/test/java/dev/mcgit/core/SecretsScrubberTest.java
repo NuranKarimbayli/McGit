@@ -78,4 +78,41 @@ class SecretsScrubberTest {
         SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
         assertEquals("password:", s.scrubLine("password:"));
     }
+
+    @Test
+    void preservesSingleQuotedValue() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        assertEquals("password: '********'", s.scrubLine("password: 'hunter2'"));
+    }
+
+    @Test
+    void slashSlashCommentPreservedButUrlNotTruncated() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        // '//' after whitespace is a comment; '//' inside https:// is not.
+        assertEquals("webhook: ******** // rotate monthly",
+                s.scrubLine("webhook: https://discord.com/api/webhooks/123 // rotate monthly"));
+    }
+
+    @Test
+    void binaryContentPassedThroughUntouched() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        byte[] bin = new byte[]{'p', 'a', 's', 's', 0, 'w', 'o', 'r', 'd'};
+        assertSame(bin, s.scrub("notes.txt", bin));
+    }
+
+    @Test
+    void nonUtf8ContentPassedThroughUntouched() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        // 0xFF 0xFE is a UTF-16 BOM — invalid as strict UTF-8.
+        byte[] utf16 = new byte[]{(byte) 0xFF, (byte) 0xFE, 'p', 0, 'w', 0};
+        assertSame(utf16, s.scrub("config.yml", utf16));
+    }
+
+    @Test
+    void secretAdjacentExtensionsAreScrubbed() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        assertTrue(s.appliesTo(".env"));
+        assertTrue(s.appliesTo("forwarding.secret"));
+        assertTrue(s.appliesTo("server.key"));
+    }
 }

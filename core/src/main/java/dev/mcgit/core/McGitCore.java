@@ -132,16 +132,23 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(
                     BackupResult.of(BackupResult.Status.FAILED, "world save failed: " + t));
         }
-        return CompletableFuture
-                .supplyAsync(this::doBackup, executor)
-                .handle((result, error) -> {
-                    busy.set(false);
-                    BackupResult r = error != null
-                            ? BackupResult.of(BackupResult.Status.FAILED, String.valueOf(error))
-                            : result;
-                    lastResult = r;
-                    return r;
-                });
+        try {
+            return CompletableFuture
+                    .supplyAsync(this::doBackup, executor)
+                    .handle((result, error) -> {
+                        busy.set(false);
+                        BackupResult r = error != null
+                                ? BackupResult.of(BackupResult.Status.FAILED, String.valueOf(error))
+                                : result;
+                        lastResult = r;
+                        return r;
+                    });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // Shutdown raced between isStarted() and submission.
+            busy.set(false);
+            return CompletableFuture.completedFuture(
+                    BackupResult.of(BackupResult.Status.SHUTTING_DOWN));
+        }
     }
 
     /** Async repository status for commands; safe to call from any thread. */
@@ -149,19 +156,23 @@ public final class McGitCore implements Closeable {
         if (!started || executor == null || executor.isShutdown()) {
             return CompletableFuture.completedFuture(RepoInfo.empty());
         }
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return RepoInfo.empty();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.status(scrubber);
+                } catch (Exception e) {
+                    logger.warn("Status check failed: " + e.getMessage());
                     return RepoInfo.empty();
                 }
-                GitService git = gitService();
-                git.open(false, null);
-                return git.status();
-            } catch (Exception e) {
-                logger.warn("Status check failed: " + e.getMessage());
-                return RepoInfo.empty();
-            }
-        }, executor);
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(RepoInfo.empty());
+        }
     }
 
     /** Async commit history for {@code /mcgit log}; safe from any thread. */
@@ -169,19 +180,23 @@ public final class McGitCore implements Closeable {
         if (!started || executor == null || executor.isShutdown()) {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return java.util.List.<CommitInfo>of();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.recentCommits(count);
+                } catch (Exception e) {
+                    logger.warn("Log query failed: " + e.getMessage());
                     return java.util.List.<CommitInfo>of();
                 }
-                GitService git = gitService();
-                git.open(false, null);
-                return git.recentCommits(count);
-            } catch (Exception e) {
-                logger.warn("Log query failed: " + e.getMessage());
-                return java.util.List.<CommitInfo>of();
-            }
-        }, executor);
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(java.util.List.of());
+        }
     }
 
     private BackupResult doBackup() {
@@ -190,6 +205,13 @@ public final class McGitCore implements Closeable {
             if (!cfg.hasRepoUrl()) {
                 return BackupResult.of(BackupResult.Status.FAILED,
                         "repo.url is not configured in " + configFile);
+            }
+            String scheme = repoScheme(cfg.repoUrl);
+            if (scheme == null) {
+                String url = cfg.repoUrl.trim().replaceAll("\\s+", " ");
+                return BackupResult.of(BackupResult.Status.FAILED,
+                        "unsupported repo.url scheme — expected http(s)://, git://, ssh:// or file://: "
+                                + (url.length() > 120 ? url.substring(0, 120) + "…" : url));
             }
 
             GitService git = gitService();
@@ -212,7 +234,7 @@ public final class McGitCore implements Closeable {
             if (cfg.autoPush) {
                 String token = resolveToken(cfg);
                 if (token == null) {
-                    return BackupResult.of(BackupResult.Status.PUSH_REJECTED,
+                    return BackupResult.of(BackupResult.Status.FAILED,
                             "no token found — set env var " + cfg.tokenEnvVar
                                     + " or create " + cfg.tokenFile + " in the server root");
                 }
@@ -250,13 +272,29 @@ public final class McGitCore implements Closeable {
         Path tokenFile = serverRoot.resolve(cfg.tokenFile);
         try {
             if (Files.isRegularFile(tokenFile)) {
-                String content = Files.readString(tokenFile).trim();
-                if (!content.isEmpty()) {
+                // First non-blank line only — tolerates trailing comments or
+                // accidental extra content without leaking it into auth.
+                String content = Files.readString(tokenFile).lines()
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .findFirst().orElse(null);
+                if (content != null) {
                     return content;
                 }
             }
         } catch (IOException e) {
             logger.warn("Could not read token file " + tokenFile + ": " + e.getMessage());
+        }
+        return null;
+    }
+
+    /** Returns the URL scheme if supported for git transport, else null. */
+    private static String repoScheme(String url) {
+        String u = url.trim().toLowerCase(java.util.Locale.ROOT);
+        for (String s : new String[]{"https://", "http://", "git://", "ssh://", "file://"}) {
+            if (u.startsWith(s)) {
+                return s;
+            }
         }
         return null;
     }

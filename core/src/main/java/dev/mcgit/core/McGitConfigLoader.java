@@ -33,7 +33,13 @@ public final class McGitConfigLoader {
             return new LoadResult(McGitConfig.defaults(), true);
         }
         try (InputStream in = Files.newInputStream(configFile)) {
-            Object raw = new Yaml().load(in);
+            Object raw;
+            try {
+                raw = new Yaml().load(in);
+            } catch (RuntimeException e) {
+                throw new IOException("Invalid mcgit.yml — fix the YAML syntax: "
+                        + e.getMessage(), e);
+            }
             return new LoadResult(parse(raw instanceof Map ? castMap(raw) : Map.of()), false);
         }
     }
@@ -56,7 +62,8 @@ public final class McGitConfigLoader {
         b.commitMessage(str(git, "commit-message", "mcgit backup {timestamp}"));
         b.autoPush(bool(git, "auto-push", true));
         b.credentialUsername(str(git, "credential-username", "x-access-token"));
-        b.autoBackupIntervalMinutes(intVal(git, "auto-backup-interval-minutes", 0));
+        // Clamp: negative values would crash platform schedulers at enable.
+        b.autoBackupIntervalMinutes(Math.max(0, intVal(git, "auto-backup-interval-minutes", 0)));
 
         Map<String, Object> secrets = section(root, "secrets");
         String mode = str(secrets, "mode", "strict");

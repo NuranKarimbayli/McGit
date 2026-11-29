@@ -11,6 +11,8 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
   in the root `build.gradle` — keep it when adding test deps)
 - Bytecode targets Java 17 via `options.release = 17` (JDK 21 toolchain works;
   no toolchain download needed).
+- IMPORTANT: Gradle 8.14.x cannot run on Java 25. If `java -version` shows 25,
+  build with `JAVA_HOME="/c/Program Files/Java/jdk-21.0.12" ./gradlew build`.
 
 ## Layout
 
@@ -37,8 +39,13 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
   `TaskScheduler.schedule`.
 - `/mcgit log [n]` on all adapters → `McGitCore.log()` → `GitService.recentCommits`.
 - Push recovery: `GitService.pushWithRecovery` = push → on failure fetch +
-  merge `origin/<branch>` → retry once. Conflicts reported, not auto-resolved.
-  `ensureIdentity` sets user.name/email in `.git/config` (needed for merge commits).
+  merge `origin/<branch>` → retry once. Conflicts abort the merge (hard reset)
+  and are reported, not auto-resolved. `ensureIdentity` sets user.name/email
+  in `.git/config` (needed for merge commits).
+- `GitService.open()` deletes stale `*.lock` files under `.git` — recovers
+  from `/stop` or thread-kill mid-operation.
+- `GitService.status(scrubber)` treats redaction-only diffs as clean so
+  STRICT mode doesn't report the worktree dirty forever.
 
 ## Key invariants
 

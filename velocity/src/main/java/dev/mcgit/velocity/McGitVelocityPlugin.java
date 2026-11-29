@@ -38,7 +38,7 @@ public final class McGitVelocityPlugin {
     private final Logger logger;
     private final Path dataDirectory;
 
-    private McGitCore core;
+    private volatile McGitCore core;
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
 

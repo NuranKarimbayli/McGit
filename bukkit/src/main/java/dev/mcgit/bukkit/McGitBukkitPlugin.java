@@ -19,7 +19,7 @@ import java.nio.file.Path;
  */
 public final class McGitBukkitPlugin extends JavaPlugin {
 
-    private McGitCore core;
+    private volatile McGitCore core;
     private Path serverRoot;
     private BukkitTask autoBackupTask;
 

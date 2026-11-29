@@ -1,5 +1,8 @@
 package dev.mcgit.core;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +26,10 @@ public final class SecretsScrubber {
     public static final String REDACTED = "********";
 
     private static final java.util.Set<String> TEXT_EXTENSIONS = java.util.Set.of(
-            "yml", "yaml", "json", "properties", "conf", "cfg", "ini", "toml", "txt", "xml"
+            "yml", "yaml", "json", "properties", "conf", "cfg", "ini", "toml", "txt", "xml",
+            // Secret-adjacent extensions: .env files, key stores, forwarding.secret etc.
+            // Binary sniffing in scrub() still protects non-text content.
+            "env", "secret", "token", "key", "pem"
     );
 
     /**
@@ -76,7 +82,27 @@ public final class SecretsScrubber {
         if (!appliesTo(repoRelativePath)) {
             return content;
         }
-        String text = new String(content, StandardCharsets.UTF_8);
+        // Binary guard: a NUL byte in the first 8 KiB means this is not text —
+        // rewriting it as UTF-8 would corrupt the committed blob and leave the
+        // worktree permanently "dirty" in STRICT mode.
+        int probeLen = Math.min(content.length, 8192);
+        for (int i = 0; i < probeLen; i++) {
+            if (content[i] == 0) {
+                return content;
+            }
+        }
+        // Strict UTF-8 decode: ISO-8859/UTF-16 configs must pass through
+        // untouched rather than being mangled into the committed blob.
+        String text;
+        try {
+            text = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(content))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            return content;
+        }
         // Cheap bail-out: no key-like separator at all.
         if (text.indexOf(':') < 0 && text.indexOf('=') < 0) {
             return content;
@@ -129,7 +155,10 @@ public final class SecretsScrubber {
         }
 
         String token = line.substring(tokenStart, tokenEnd);
-        String replacement = isQuoted(token) ? '"' + REDACTED + '"' : REDACTED;
+        char quote = token.charAt(0);
+        String replacement = (quote == '"' || quote == '\'')
+                ? quote + REDACTED + quote
+                : REDACTED;
         return line.substring(0, tokenStart) + replacement + line.substring(tokenEnd);
     }
 
@@ -167,6 +196,12 @@ public final class SecretsScrubber {
             if (ch == ';') {
                 break;
             }
+            // '//' starts a comment only at a word boundary — URLs like
+            // https://… have it mid-token and must not be truncated.
+            if (ch == '/' && i + 1 < line.length() && line.charAt(i + 1) == '/'
+                    && (i == start || Character.isWhitespace(line.charAt(i - 1)))) {
+                break;
+            }
             i++;
         }
         // Trim trailing whitespace from the token.
@@ -175,12 +210,6 @@ public final class SecretsScrubber {
             end--;
         }
         return end;
-    }
-
-    private static boolean isQuoted(String token) {
-        return token.length() >= 2
-                && ((token.charAt(0) == '"' && token.charAt(token.length() - 1) == '"')
-                || (token.charAt(0) == '\'' && token.charAt(token.length() - 1) == '\''));
     }
 
     /**

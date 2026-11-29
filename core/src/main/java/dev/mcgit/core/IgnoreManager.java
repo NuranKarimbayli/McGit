@@ -33,12 +33,19 @@ public final class IgnoreManager {
         if (!config.trackWorlds) {
             patterns.add("world*/");
         }
+        // Server-runtime artifacts: binaries and dependency caches that are
+        // re-downloaded on every start and would bloat the repo massively.
+        patterns.add("/*.jar");          // paper.jar / server.jar / velocity.jar at root
+        patterns.add("libraries/");      // Paper/Spigot downloaded dependency jars
+        patterns.add("versions/");       // versioned server jars
+        patterns.add(".paper/");         // Paper runtime internals
+        patterns.add("forwarding.secret"); // Velocity forwarding secret — credentials!
         patterns.add("logs/");
         patterns.add("cache/");
         patterns.add("crash-reports/");
         patterns.add("*.log");
         patterns.add("session.lock");
-        patterns.add(config.tokenFile);
+        addTokenPattern(patterns, config.tokenFile);
         patterns.add("config.local.yml");
         if (!config.trackPluginJars) {
             // Matches plugin/*.jar at any depth, including plugins/x.jar itself
@@ -47,6 +54,20 @@ public final class IgnoreManager {
         }
         patterns.addAll(config.extraIgnorePatterns);
         return patterns;
+    }
+
+    /**
+     * Adds the configured token file as an ignore pattern, but only when it is
+     * a sane repo-relative path — absolute paths, Windows paths and {@code ..}
+     * traversal would produce meaningless (or dangerous) gitignore entries.
+     */
+    private static void addTokenPattern(List<String> patterns, String tokenFile) {
+        if (tokenFile == null || tokenFile.isBlank()
+                || tokenFile.startsWith("/") || tokenFile.startsWith("\\")
+                || tokenFile.contains("..") || tokenFile.contains("\\")) {
+            return;
+        }
+        patterns.add(tokenFile);
     }
 
     /**

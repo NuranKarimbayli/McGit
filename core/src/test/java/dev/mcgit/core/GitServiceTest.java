@@ -11,6 +11,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -108,6 +110,86 @@ class GitServiceTest {
         assertEquals(GitService.CommitOutcome.NOTHING_TO_COMMIT,
                 git.commitAll("second", "A", "a@a", scrubber).outcome());
         git.close();
+    }
+
+    /**
+     * In STRICT mode the committed blob is scrubbed while the worktree keeps
+     * real secrets — plain status() therefore reports modified forever.
+     * status(scrubber) must recognize the difference is redaction-only and
+     * report clean. Regression test for the inverted/dirty-status bug.
+     */
+    @Test
+    void statusIsCleanAfterScrubbedCommit() throws Exception {
+        seedServerFiles();
+        McGitConfig config = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, config);
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(config);
+        git.commitAll("scrubbed commit", "A", "a@a", scrubber);
+
+        // Push the mtime into the future so JGit's racy-timestamp check is
+        // forced to hash the file — otherwise it trusts the index timestamp
+        // written milliseconds ago and reports clean regardless of content.
+        Files.setLastModifiedTime(workDir.resolve("server.properties"),
+                FileTime.from(Instant.now().plusSeconds(60)));
+
+        // Without the scrubber the worktree legitimately looks modified.
+        assertTrue(git.status().hasUncommittedChanges());
+        // With it, redaction-only diffs count as clean.
+        assertFalse(git.status(scrubber).hasUncommittedChanges());
+        git.close();
+    }
+
+    /** A real (non-secret) worktree change must still show as dirty. */
+    @Test
+    void statusDetectsRealChangesAfterScrubbedCommit() throws Exception {
+        seedServerFiles();
+        McGitConfig config = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, config);
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(config);
+        git.commitAll("scrubbed commit", "A", "a@a", scrubber);
+
+        Files.writeString(workDir.resolve("server.properties"),
+                "server-port=25566\nrcon.password=sup3rsecret\n");
+        Files.setLastModifiedTime(workDir.resolve("server.properties"),
+                FileTime.from(Instant.now().plusSeconds(60)));
+        assertTrue(git.status(scrubber).hasUncommittedChanges());
+        git.close();
+    }
+
+    /** Leftover *.lock files from a killed run must not break the next backup. */
+    @Test
+    void staleLockFilesRemovedOnOpen() throws Exception {
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.close();
+
+        // Simulate a crash mid-commit: index.lock + a ref lock left behind.
+        Path indexLock = workDir.resolve(".git/index.lock");
+        Files.writeString(indexLock, "stale");
+        Path refLock = workDir.resolve(".git/refs/heads/servers/default.lock");
+        Files.createDirectories(refLock.getParent());
+        Files.writeString(refLock, "stale");
+
+        GitService reopened = new GitService(workDir, QUIET);
+        reopened.open(false, null);
+        assertFalse(Files.exists(indexLock), "index.lock should be cleaned");
+        assertFalse(Files.exists(refLock), "ref lock should be cleaned");
+        reopened.ensureBranch("servers/test");
+        GitService.CommitResult r = reopened.commitAll("after crash", "A", "a@a",
+                new SecretsScrubber(McGitConfig.defaults()));
+        assertEquals(GitService.CommitOutcome.COMMITTED, r.outcome());
+        reopened.close();
     }
 
     @Test

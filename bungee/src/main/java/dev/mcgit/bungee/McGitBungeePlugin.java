@@ -17,7 +17,7 @@ import java.util.logging.Level;
  */
 public final class McGitBungeePlugin extends Plugin {
 
-    private McGitCore core;
+    private volatile McGitCore core;
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
 
