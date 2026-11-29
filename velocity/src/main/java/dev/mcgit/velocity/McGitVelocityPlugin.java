@@ -10,6 +10,7 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.McGitPaths;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -52,7 +53,7 @@ public final class McGitVelocityPlugin {
     @Subscribe
     public void onProxyInitialize(ProxyInitializeEvent event) {
         // plugins/mcgit -> plugins -> proxy root
-        serverRoot = dataDirectory.getParent().getParent();
+        serverRoot = McGitPaths.serverRoot(dataDirectory);
         Path configFile = dataDirectory.resolve("mcgit.yml");
 
         core = new McGitCore(serverRoot, configFile, new VelocityLogger(logger));

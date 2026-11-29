@@ -43,7 +43,7 @@ public final class GitService implements Closeable {
     private Git git;
 
     public GitService(Path workDir, McGitLogger log) {
-        this.workDir = workDir;
+        this.workDir = java.util.Objects.requireNonNull(workDir, "workDir");
         this.log = log;
     }
 

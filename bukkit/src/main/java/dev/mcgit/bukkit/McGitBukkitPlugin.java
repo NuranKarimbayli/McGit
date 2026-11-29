@@ -2,6 +2,7 @@ package dev.mcgit.bukkit;
 
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.McGitPaths;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
@@ -24,7 +25,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        serverRoot = getDataFolder().toPath().getParent().getParent();
+        serverRoot = McGitPaths.serverRoot(getDataFolder().toPath());
         Path configFile = getDataFolder().toPath().resolve("mcgit.yml");
 
         core = new McGitCore(serverRoot, configFile, new BukkitLogger(getLogger()));

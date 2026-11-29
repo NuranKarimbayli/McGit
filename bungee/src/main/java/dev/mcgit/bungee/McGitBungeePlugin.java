@@ -2,6 +2,7 @@ package dev.mcgit.bungee;
 
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.McGitPaths;
 import net.md_5.bungee.api.plugin.Plugin;
 import net.md_5.bungee.api.scheduler.ScheduledTask;
 
@@ -23,7 +24,7 @@ public final class McGitBungeePlugin extends Plugin {
     @Override
     public void onEnable() {
         // plugins/McGit -> plugins -> proxy root
-        serverRoot = getDataFolder().toPath().getParent().getParent();
+        serverRoot = McGitPaths.serverRoot(getDataFolder().toPath());
         Path configFile = getDataFolder().toPath().resolve("mcgit.yml");
 
         core = new McGitCore(serverRoot, configFile, new BungeeLogger(getLogger()));

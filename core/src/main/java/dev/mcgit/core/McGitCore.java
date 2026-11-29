@@ -65,6 +65,9 @@ public final class McGitCore implements Closeable {
         if (started) {
             return;
         }
+        if (serverRoot == null) {
+            throw new IOException("serverRoot is null — plugin data directory layout is unsupported");
+        }
         McGitConfigLoader.LoadResult loaded = McGitConfigLoader.loadOrCreate(configFile);
         this.config = loaded.config();
         if (loaded.created()) {
