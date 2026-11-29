@@ -50,6 +50,7 @@ public final class McGitCore implements Closeable {
     private volatile WorldSaver worldSaver;
     private volatile ExecutorService executor;
     private volatile BackupResult lastResult;
+    private volatile BackupListener backupListener;
 
     public McGitCore(Path serverRoot, Path configFile, McGitLogger logger) {
         this.serverRoot = serverRoot;
@@ -60,6 +61,18 @@ public final class McGitCore implements Closeable {
     /** Optional: persist worlds before each backup (backend servers only). */
     public void setWorldSaver(WorldSaver worldSaver) {
         this.worldSaver = worldSaver;
+    }
+
+    /** Optional: progress/result callbacks for UIs (BossBar, embeds, …). */
+    public void setBackupListener(BackupListener backupListener) {
+        this.backupListener = backupListener;
+    }
+
+    private void emitPhase(BackupPhase phase) {
+        BackupListener l = backupListener;
+        if (l != null) {
+            l.onPhase(phase);
+        }
     }
 
     /** Loads config (creating mcgit.yml on first run) and starts the git thread. */
@@ -126,6 +139,7 @@ public final class McGitCore implements Closeable {
         }
         try {
             if (worldSaver != null) {
+                emitPhase(BackupPhase.SAVING_WORLDS);
                 worldSaver.saveAll();
             }
         } catch (Throwable t) {
@@ -146,6 +160,13 @@ public final class McGitCore implements Closeable {
                         // the busy flag and must see the fresh result.
                         lastResult = r;
                         busy.set(false);
+                        emitPhase(r.status() == BackupResult.Status.SUCCESS
+                                || r.status() == BackupResult.Status.NOTHING_TO_COMMIT
+                                ? BackupPhase.COMPLETED : BackupPhase.FAILED);
+                        BackupListener l = backupListener;
+                        if (l != null) {
+                            l.onResult(r);
+                        }
                         return r;
                     });
         } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -298,11 +319,12 @@ public final class McGitCore implements Closeable {
             git.ensureBranch(cfg.branch);
             git.ensureIdentity(cfg.authorName, cfg.authorEmail);
 
+            emitPhase(BackupPhase.STAGING);
             IgnoreManager.ensure(serverRoot, cfg);
 
             String message = renderMessage(cfg.commitMessage, cfg.branch);
             GitService.CommitResult commit = git.commitAll(
-                    message, cfg.authorName, cfg.authorEmail, scrubber);
+                    message, cfg.authorName, cfg.authorEmail, scrubber, this::emitPhase);
 
             if (commit.outcome() == GitService.CommitOutcome.NOTHING_TO_COMMIT) {
                 logger.debug("Backup: nothing to commit");
@@ -317,6 +339,7 @@ public final class McGitCore implements Closeable {
                             "no token found — set env var " + cfg.tokenEnvVar
                                     + " or create " + cfg.tokenFile + " in the server root");
                 }
+                emitPhase(BackupPhase.PUSHING);
                 GitService.PushResult push = git.pushWithRecovery(
                         cfg.repoUrl, cfg.branch, cfg.credentialUsername, token);
                 if (!push.ok()) {

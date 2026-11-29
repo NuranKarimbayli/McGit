@@ -52,6 +52,21 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
 - `GitService.status(scrubber)` treats redaction-only diffs as clean so
   STRICT mode doesn't report the worktree dirty forever.
 
+## M6 additions (v0.2.2)
+
+- `BackupPhase` + `BackupListener` (core): `McGitCore.setBackupListener`
+  receives phase events (SAVING_WORLDS → STAGING → COMMITTING → PUSHING →
+  COMPLETED/FAILED) + terminal `BackupResult`. Callbacks arrive on the git
+  worker thread (world-save phase on the caller's thread) — listeners MUST
+  marshal to their platform main thread.
+- `bossbar.yml` (Bukkit only): `BossBarConfigLoader` (core, platform-agnostic
+  model) + `BossBarManager` (bukkit module). Queues phase/result events and
+  drains them on a 1-tick main-thread task; all BossBar/Sound mutation happens
+  there. Audience: ops|all|permission. `/mcgit reload` recreates the manager.
+  Velocity/Bungee never register a listener — safe no-op.
+- `GitService.commitAll` has an overload taking a `Consumer<BackupPhase>`
+  that emits COMMITTING right before `git.commit()`.
+
 ## Key invariants
 
 - All JGit I/O runs on McGit's single daemon thread (`mcgit-git`); adapters

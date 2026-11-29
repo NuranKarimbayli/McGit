@@ -22,6 +22,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private volatile McGitCore core;
     private Path serverRoot;
     private BukkitTask autoBackupTask;
+    private BossBarManager bossBars;
 
     @Override
     public void onEnable() {
@@ -50,6 +51,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         mcgit.setTabCompleter(command);
 
         scheduleAutoBackup();
+        startBossBar();
 
         getLogger().info("McGit enabled — server root: " + serverRoot
                 + ", branch: " + core.config().branch);
@@ -96,10 +98,15 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             autoBackupTask = null;
         }
         if (core != null) {
-            // Final backup (bounded) before the git thread is torn down.
+            // Final backup (bounded) before the git thread is torn down —
+            // the BossBar stays attached so players see it finish.
             core.shutdownBackup();
             core.close();
             core = null;
+        }
+        if (bossBars != null) {
+            bossBars.cleanup();
+            bossBars = null;
         }
     }
 
@@ -121,6 +128,17 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         core.setWorldSaver(this::saveAllWorlds);
         core.start();
         scheduleAutoBackup(); // cancels any previous timer before re-registering
+        startBossBar();
+    }
+
+    /** Creates the BossBar UI and hooks it to the current core's listener. */
+    private void startBossBar() {
+        if (bossBars != null) {
+            bossBars.cleanup();
+        }
+        bossBars = new BossBarManager(this,
+                getDataFolder().toPath().resolve("bossbar.yml"), core);
+        core.setBackupListener(bossBars);
     }
 
     McGitCore core() {

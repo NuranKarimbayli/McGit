@@ -173,6 +173,18 @@ public final class GitService implements Closeable {
      */
     public CommitResult commitAll(String message, String authorName, String authorEmail,
                                   SecretsScrubber scrubber) throws Exception {
+        return commitAll(message, authorName, authorEmail, scrubber, null);
+    }
+
+    /**
+     * As {@link #commitAll(String, String, String, SecretsScrubber)} but emits
+     * {@link BackupPhase#COMMITTING} on {@code phaseListener} just before the
+     * commit object is created (staging + scrub already happened by then).
+     */
+    public CommitResult commitAll(String message, String authorName, String authorEmail,
+                                  SecretsScrubber scrubber,
+                                  java.util.function.Consumer<BackupPhase> phaseListener)
+            throws Exception {
         long start = System.nanoTime();
         // Stage everything not excluded by .gitignore.
         git.add().addFilepattern(".").call();
@@ -200,6 +212,9 @@ public final class GitService implements Closeable {
         }
 
         PersonIdent ident = new PersonIdent(authorName, authorEmail);
+        if (phaseListener != null) {
+            phaseListener.accept(BackupPhase.COMMITTING);
+        }
         RevCommit commit = git.commit()
                 .setMessage(message)
                 .setAuthor(ident)

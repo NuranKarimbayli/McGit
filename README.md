@@ -107,7 +107,7 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit status` | `mcgit.use` | Branch, HEAD, worktree state, remote |
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
-| `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml` and reschedule |
+| `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml`, `bossbar.yml` and reschedule |
 
 Backends save all worlds before committing; proxies skip that step entirely.
 
@@ -120,6 +120,27 @@ one instead of duplicating it; if the tree is clean it exits without an empty
 commit. The wait is bounded (~12 s) so shutdown is never hung by a slow push;
 anything unfinished is picked up by stale-lock cleanup on next start. Set to
 `false` to disable.
+
+## BossBar progress (Bukkit/Paper only)
+
+On the first backup McGit generates `plugins/McGit/bossbar.yml` — a live
+progress bar shown to players while worlds save, files stage/scrub, the
+commit is created, and the push runs. Velocity and BungeeCord have no BossBar
+API, so the file is simply ignored there.
+
+Highlights:
+
+- `enabled`, `audience` (`ops` | `all` | `permission` + `notify-permission`),
+  `hide-delay-seconds`, `animate` (smooth progress easing)
+- `stages.<phase>` — per-phase `title` (placeholders `{stage}` `{progress}`
+  `{branch}` `{commit}` `{elapsed}` `{duration}`, `&` color codes), `color`,
+  `style`
+- `sounds.<event>` — `on-start` / `on-push` / `on-success` / `on-error` with
+  Bukkit sound name, `volume`, `pitch`; invalid names are ignored
+
+All bar/sound work is marshalled onto the main thread; bars are removed on
+completion, `/mcgit reload`, and shutdown — they can never get stuck.
+`/mcgit reload` picks up `bossbar.yml` changes too.
 
 ## Push rejection recovery
 

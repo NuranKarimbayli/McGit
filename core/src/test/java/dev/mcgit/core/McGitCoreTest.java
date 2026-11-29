@@ -138,4 +138,39 @@ class McGitCoreTest {
         McGitCore core = new McGitCore(serverRoot, writeConfig(""), QUIET);
         assertNull(core.shutdownBackup());
     }
+
+    /**
+     * BackupListener receives phases in order and a terminal result — the
+     * contract the Bukkit BossBar UI depends on. Phases arrive from the git
+     * worker thread, so the collector must be thread-safe.
+     */
+    @Test
+    void backupEmitsPhasesInOrderThenResult() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.setWorldSaver(() -> { }); // SAVING_WORLDS phase
+
+        List<BackupPhase> phases = java.util.Collections.synchronizedList(
+                new java.util.ArrayList<>());
+        List<BackupResult> results = java.util.Collections.synchronizedList(
+                new java.util.ArrayList<>());
+        core.setBackupListener(new BackupListener() {
+            public void onPhase(BackupPhase phase) { phases.add(phase); }
+            public void onResult(BackupResult result) { results.add(result); }
+        });
+
+        BackupResult result = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.SUCCESS, result.status());
+
+        // auto-push is off in this config, so PUSHING is correctly absent.
+        assertEquals(List.of(
+                BackupPhase.SAVING_WORLDS,
+                BackupPhase.STAGING,
+                BackupPhase.COMMITTING,
+                BackupPhase.COMPLETED),
+                phases, "phase order must match the backup pipeline");
+        assertEquals(1, results.size());
+        assertEquals(result, results.get(0));
+        core.close();
+    }
 }
