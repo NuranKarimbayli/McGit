@@ -52,5 +52,6 @@ jobs:
       - name: Create release with jars attached
         uses: softprops/action-gh-release@v2
         with:
-          files: jars/*.jar
+          # Artifact preserves repo-relative paths (bukkit/build/libs/…, etc.)
+          files: jars/**/*.jar
           generate_release_notes: true
