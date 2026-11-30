@@ -1,5 +1,0 @@
-name: McGit
-main: dev.mcgit.bungee.McGitBungeePlugin
-version: 0.1.0
-author: Nuran
-description: Git-backed backup of proxy configuration, committed to a single repository with one branch per server.

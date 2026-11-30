@@ -22,3 +22,7 @@ local-server/
 server/
 run/
 *.log
+
+# Eclipse/VS Code Java output (not Gradle build/)
+bin/
+out/
