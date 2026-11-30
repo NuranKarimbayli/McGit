@@ -267,8 +267,10 @@ public final class GitService implements Closeable {
                 : "";
         throw new IOException(
                 "git add failed — a file appears to be locked by another process."
-                        + hint + " On Windows this is usually antivirus/Defender"
-                        + " or another program holding the file open; close it and retry.",
+                        + hint + " On Windows this is usually antivirus/Defender,"
+                        + " OneDrive/sync software, or another program holding the"
+                        + " file open; close it and retry, or exclude the file via"
+                        + " ignore.extra-patterns in mcgit.yml.",
                 last);
     }
 
@@ -293,7 +295,10 @@ public final class GitService implements Closeable {
                         return true;
                     })
                     .filter(p -> {
+                        // Must actually READ the file — Windows byte-range
+                        // locks fail on read, not on open.
                         try (InputStream in = Files.newInputStream(p)) {
+                            in.readAllBytes();
                             return false;
                         } catch (IOException e) {
                             return true;
