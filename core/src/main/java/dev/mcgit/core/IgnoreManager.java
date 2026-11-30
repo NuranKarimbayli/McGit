@@ -45,6 +45,7 @@ public final class IgnoreManager {
         patterns.add("crash-reports/");
         patterns.add("*.log");
         patterns.add("session.lock");
+        patterns.add("*.lck");          // JUL lock files (proxy.log.0.lck) — held open while running
         addTokenPattern(patterns, config.tokenFile);
         patterns.add("config.local.yml");
         if (!config.trackPluginJars) {

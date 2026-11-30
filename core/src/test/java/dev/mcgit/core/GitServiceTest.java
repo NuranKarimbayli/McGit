@@ -231,6 +231,44 @@ class GitServiceTest {
     }
 
     /**
+     * Regression: java.util.logging {@code *.lck} files (e.g. BungeeCord's
+     * {@code proxy.log.0.lck}) are held open — and byte-range locked — by the
+     * running proxy. They must be gitignored so staging never tries to read
+     * them and the backup doesn't fail on Windows.
+     */
+    @Test
+    void lockFilesAreIgnoredAndDoNotBreakStaging() throws Exception {
+        Files.writeString(workDir.resolve("config.yml"), "host: 0.0.0.0\n");
+        Files.writeString(workDir.resolve("proxy.log.0.lck"), "lock-bytes");
+        Files.createDirectories(workDir.resolve("logs"));
+        Files.writeString(workDir.resolve("logs/proxy.log.1.lck"), "lock-bytes");
+
+        McGitConfig config = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, config);
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        GitService.CommitResult result = git.commitAll("with lck files", "A", "a@a",
+                new SecretsScrubber(config));
+        assertEquals(GitService.CommitOutcome.COMMITTED, result.outcome());
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            for (String p : new String[]{"proxy.log.0.lck", "logs/proxy.log.1.lck"}) {
+                assertNull(TreeWalk.forPath(repo, p, repo.resolve("HEAD^{tree}")),
+                        p + " must not be committed");
+            }
+            assertNotNull(TreeWalk.forPath(repo, "config.yml",
+                    repo.resolve("HEAD^{tree}")));
+        } finally {
+            git.close();
+        }
+        // The lock files stay on disk — ignored, not deleted.
+        assertTrue(Files.isRegularFile(workDir.resolve("proxy.log.0.lck")));
+    }
+
+    /**
      * Regression: files committed BEFORE .gitignore covered them (e.g. an
      * upgrade from an old version) must be dropped from the index on the next
      * backup — kept on disk, removed from commits — or they keep being
