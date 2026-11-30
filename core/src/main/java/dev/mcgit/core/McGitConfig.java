@@ -29,6 +29,15 @@ public final class McGitConfig {
     /** Minutes between automatic backups; 0 disables scheduling. */
     public final int autoBackupIntervalMinutes;
 
+    /** Periodic GitHub release check for newer McGit versions. */
+    public final boolean updateCheckEnabled;
+    /** Hours between update checks; 0 = startup check only. */
+    public final int updateCheckIntervalHours;
+    /** Broadcast the update notice to permitted online players when found. */
+    public final boolean updateNotifyPlayers;
+    /** Tell permitted players about a pending update when they join. */
+    public final boolean updateNotifyOnJoin;
+
     public final SecretsMode secretsMode;
     /** Extra regex fragments matched against config keys, in addition to built-ins. */
     public final List<String> extraSecretKeyPatterns;
@@ -50,6 +59,10 @@ public final class McGitConfig {
         this.backupOnShutdown = b.backupOnShutdown;
         this.credentialUsername = b.credentialUsername;
         this.autoBackupIntervalMinutes = b.autoBackupIntervalMinutes;
+        this.updateCheckEnabled = b.updateCheckEnabled;
+        this.updateCheckIntervalHours = b.updateCheckIntervalHours;
+        this.updateNotifyPlayers = b.updateNotifyPlayers;
+        this.updateNotifyOnJoin = b.updateNotifyOnJoin;
         this.secretsMode = b.secretsMode;
         this.extraSecretKeyPatterns = List.copyOf(b.extraSecretKeyPatterns);
         this.trackWorlds = b.trackWorlds;
@@ -81,6 +94,10 @@ public final class McGitConfig {
         private boolean backupOnShutdown = true;
         private String credentialUsername = "x-access-token";
         private int autoBackupIntervalMinutes = 0;
+        private boolean updateCheckEnabled = true;
+        private int updateCheckIntervalHours = 24;
+        private boolean updateNotifyPlayers = true;
+        private boolean updateNotifyOnJoin = true;
         private SecretsMode secretsMode = SecretsMode.STRICT;
         private final List<String> extraSecretKeyPatterns = new ArrayList<>();
         private boolean trackWorlds = false;
@@ -98,6 +115,10 @@ public final class McGitConfig {
         public Builder backupOnShutdown(boolean v) { this.backupOnShutdown = v; return this; }
         public Builder credentialUsername(String v) { this.credentialUsername = v; return this; }
         public Builder autoBackupIntervalMinutes(int v) { this.autoBackupIntervalMinutes = v; return this; }
+        public Builder updateCheckEnabled(boolean v) { this.updateCheckEnabled = v; return this; }
+        public Builder updateCheckIntervalHours(int v) { this.updateCheckIntervalHours = v; return this; }
+        public Builder updateNotifyPlayers(boolean v) { this.updateNotifyPlayers = v; return this; }
+        public Builder updateNotifyOnJoin(boolean v) { this.updateNotifyOnJoin = v; return this; }
         public Builder secretsMode(SecretsMode v) { this.secretsMode = v; return this; }
         public Builder addSecretKeyPattern(String v) { this.extraSecretKeyPatterns.add(v); return this; }
         public Builder trackWorlds(boolean v) { this.trackWorlds = v; return this; }

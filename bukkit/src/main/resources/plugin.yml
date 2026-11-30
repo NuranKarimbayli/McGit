@@ -12,8 +12,23 @@ commands:
     permission-message: §cYou do not have permission to use McGit.
 permissions:
   mcgit.use:
-    description: Allows use of /mcgit backup, status, log, last, diff
+    description: Allows use of the /mcgit command
     default: op
   mcgit.admin:
+    description: Allows all McGit admin commands (implies every mcgit.* node)
+    default: op
+  mcgit.backup:
+    description: Allows /mcgit backup
+    default: op
+  mcgit.status:
+    description: Allows /mcgit status, log and last
+    default: op
+  mcgit.diff:
+    description: Allows /mcgit diff
+    default: op
+  mcgit.reload:
     description: Allows /mcgit reload
+    default: op
+  mcgit.update.notify:
+    description: Receive McGit update notifications in chat
     default: op

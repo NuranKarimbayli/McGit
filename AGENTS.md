@@ -104,6 +104,24 @@ response with ready-to-paste SpigotMC texts:
   header, `[list]` of changes, `[i]Update:[/i]` instructions, `[i]Note:[/i]`
   caveats. Use `[code]`, `[b]`, `[i]` BBCode tags.
 
+## M8 additions (v0.2.12)
+
+- Permission nodes (`McGitPermissions` in core): `mcgit.use` (command gate),
+  `mcgit.backup|status|diff|reload` per subcommand, `mcgit.update.notify`,
+  `mcgit.admin` implies all. Bukkit plugin.yml registers nodes `default: op`;
+  Velocity `CommandSource.hasPermission` and Bungee `CommandSender
+  .hasPermission` both work — adapters check `node || mcgit.admin`.
+- `UpdateChecker` (core): async GitHub `/releases/latest` poll on its own
+  `mcgit-update` daemon thread (5s timeouts, failures silent at debug).
+  `mcgit.yml` → `update-check.*` (enabled, check-interval-hours,
+  notify-players, notify-on-join). Adapters own scheduling + player
+  messaging; join hooks: Bukkit `PlayerJoinEvent`, Velocity `PostLoginEvent`,
+  Bungee `PostLoginEvent`.
+- Bungee quirk: `net.md_5.bungee.event.EventHandler` is NOT in
+  `bungeecord-api` — we ship a same-FQN stub annotation in
+  `bungee/src/main/java/net/md_5/bungee/event/`; the proxy's real class wins
+  at runtime via parent-first delegation.
+
 ## Key invariants
 
 - All JGit I/O runs on McGit's single daemon thread (`mcgit-git`); adapters

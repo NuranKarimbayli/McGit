@@ -66,6 +66,12 @@ public final class McGitConfigLoader {
         // Clamp: negative values would crash platform schedulers at enable.
         b.autoBackupIntervalMinutes(Math.max(0, intVal(git, "auto-backup-interval-minutes", 0)));
 
+        Map<String, Object> update = section(root, "update-check");
+        b.updateCheckEnabled(bool(update, "enabled", true));
+        b.updateCheckIntervalHours(Math.max(0, intVal(update, "check-interval-hours", 24)));
+        b.updateNotifyPlayers(bool(update, "notify-players", true));
+        b.updateNotifyOnJoin(bool(update, "notify-on-join", true));
+
         Map<String, Object> secrets = section(root, "secrets");
         String mode = str(secrets, "mode", "strict");
         try {
@@ -173,6 +179,17 @@ public final class McGitConfigLoader {
                   # Resolution order: env var first, then this file (gitignored, never committed).
                   env-var: "MCGIT_GITHUB_TOKEN"
                   file: "token.local"
+
+                update-check:
+                  # Periodically check GitHub Releases for a newer McGit and notify
+                  # the console + permitted players (mcgit.update.notify / mcgit.admin).
+                  enabled: true
+                  # Hours between checks; 0 = check once at startup only.
+                  check-interval-hours: 24
+                  # Announce a detected update to permitted online players immediately.
+                  notify-players: true
+                  # Tell permitted players about a pending update when they join.
+                  notify-on-join: true
                 """.formatted(stamp);
         Files.writeString(configFile, text);
     }

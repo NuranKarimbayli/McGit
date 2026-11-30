@@ -6,6 +6,7 @@ import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.RepoInfo;
 import org.jetbrains.annotations.NotNull;
 
@@ -44,6 +45,14 @@ final class McGitVelocityCommand implements SimpleCommand {
 
         String[] args = invocation.arguments();
         String sub = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
+
+        // Granular per-subcommand permission; mcgit.admin implies all nodes.
+        String node = McGitPermissions.requiredNode(sub);
+        if (node != null && !hasPermission(source, node)) {
+            source.sendRichMessage(PREFIX + "<red>No permission (<white>" + node + "<red>).");
+            return;
+        }
+
         switch (sub) {
             case "backup" -> {
                 source.sendRichMessage(PREFIX + "Starting backup…");
@@ -75,10 +84,6 @@ final class McGitVelocityCommand implements SimpleCommand {
                         : "Last backup: " + describe(last)));
             }
             case "reload" -> {
-                if (!source.hasPermission("mcgit.admin")) {
-                    source.sendRichMessage(PREFIX + "<red>No permission.");
-                    return;
-                }
                 try {
                     plugin.reloadCore();
                     source.sendRichMessage(PREFIX + "McGit reloaded.");
@@ -89,6 +94,11 @@ final class McGitVelocityCommand implements SimpleCommand {
             default -> source.sendRichMessage(
                     PREFIX + "Usage: <white>/mcgit <backup|status|log|last|diff|reload>");
         }
+    }
+
+    /** Node check where {@code mcgit.admin} satisfies every requirement. */
+    private static boolean hasPermission(CommandSource source, String node) {
+        return source.hasPermission(node) || source.hasPermission(McGitPermissions.ADMIN);
     }
 
     @Override

@@ -3,8 +3,13 @@ package dev.mcgit.bungee;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
+import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.UpdateChecker;
+import net.md_5.bungee.api.chat.TextComponent;
+import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.plugin.Plugin;
 import net.md_5.bungee.api.scheduler.ScheduledTask;
 
@@ -23,6 +28,8 @@ public final class McGitBungeePlugin extends Plugin {
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
     private DiscordNotifier discord;
+    private UpdateChecker updates;
+    private ScheduledTask updateTask;
 
     @Override
     public void onEnable() {
@@ -41,6 +48,9 @@ public final class McGitBungeePlugin extends Plugin {
 
         scheduleAutoBackup();
         startDiscord();
+        startUpdateChecker();
+        getProxy().getPluginManager().registerListener(this,
+                new McGitBungeeUpdateListener(this));
 
         getLogger().info("McGit enabled — proxy root: " + serverRoot
                 + ", branch: " + core.config().branch);
@@ -95,6 +105,14 @@ public final class McGitBungeePlugin extends Plugin {
             core.close();
             core = null;
         }
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
+        if (updates != null) {
+            updates.close();
+            updates = null;
+        }
     }
 
     void reloadCore() throws IOException {
@@ -106,6 +124,7 @@ public final class McGitBungeePlugin extends Plugin {
         core.start();
         scheduleAutoBackup();
         startDiscord();
+        startUpdateChecker();
     }
 
     /** Creates the Discord notifier (discord.yml) for the current core. */
@@ -118,6 +137,71 @@ public final class McGitBungeePlugin extends Plugin {
                 new BungeeLogger(getLogger()),
                 getProxy().getName(), "bungee", core);
         core.addBackupListener(discord);
+    }
+
+    /**
+     * Starts the GitHub release check: one immediate async check plus a
+     * repeating scheduler task. The HTTP work runs on the checker's own
+     * thread, so the Bungee task only ever submits a future.
+     */
+    private void startUpdateChecker() {
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
+        if (updates != null) {
+            updates.close();
+        }
+        McGitConfig cfg = core.config();
+        if (!cfg.updateCheckEnabled) {
+            updates = null;
+            return;
+        }
+        updates = new UpdateChecker(version(), new BungeeLogger(getLogger()));
+        checkForUpdates();
+        int hours = cfg.updateCheckIntervalHours;
+        if (hours > 0) {
+            updateTask = getProxy().getScheduler().schedule(this,
+                    this::checkForUpdates, hours, hours, TimeUnit.HOURS);
+        }
+    }
+
+    /** Fires one async check; announces any newer release to players. */
+    private void checkForUpdates() {
+        UpdateChecker u = updates;
+        if (u == null) {
+            return;
+        }
+        u.check().thenAccept(info -> {
+            if (info != null) {
+                announceUpdate(info);
+            }
+        });
+    }
+
+    /** Logs to console and messages permitted online players about the update. */
+    private void announceUpdate(UpdateChecker.UpdateInfo info) {
+        McGitConfig cfg = core != null ? core.config() : null;
+        getLogger().info(info.describe(version()));
+        if (cfg == null || !cfg.updateNotifyPlayers) {
+            return;
+        }
+        String message = prefix() + "§e" + info.describe(version());
+        for (ProxiedPlayer player : getProxy().getPlayers()) {
+            if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
+                    || player.hasPermission(McGitPermissions.ADMIN)) {
+                player.sendMessage(TextComponent.fromLegacyText(message));
+            }
+        }
+    }
+
+    /** Plugin version from plugin.yml ({@code ${version}} is filtered at build). */
+    String version() {
+        return getDescription().getVersion();
+    }
+
+    UpdateChecker updates() {
+        return updates;
     }
 
     McGitCore core() {

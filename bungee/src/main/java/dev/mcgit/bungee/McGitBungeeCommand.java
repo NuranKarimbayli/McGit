@@ -4,6 +4,7 @@ import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.RepoInfo;
 import net.md_5.bungee.api.CommandSender;
 import net.md_5.bungee.api.chat.TextComponent;
@@ -37,6 +38,14 @@ final class McGitBungeeCommand extends Command {
         }
 
         String sub = args.length == 0 ? "help" : args[0].toLowerCase();
+
+        // Granular per-subcommand permission; mcgit.admin implies all nodes.
+        String node = McGitPermissions.requiredNode(sub);
+        if (node != null && !hasPermission(sender, node)) {
+            msg(sender, plugin.prefix() + "§cNo permission (§f" + node + "§c).");
+            return;
+        }
+
         switch (sub) {
             case "backup" -> {
                 msg(sender, plugin.prefix() + "Starting backup…");
@@ -65,10 +74,6 @@ final class McGitBungeeCommand extends Command {
                         : "Last backup: " + describe(last));
             }
             case "reload" -> {
-                if (!sender.hasPermission("mcgit.admin")) {
-                    msg(sender, plugin.prefix() + "§cNo permission.");
-                    return;
-                }
                 try {
                     plugin.reloadCore();
                     reply(sender, "McGit reloaded.");
@@ -84,6 +89,11 @@ final class McGitBungeeCommand extends Command {
     @Override
     public boolean hasPermission(CommandSender sender) {
         return sender.hasPermission("mcgit.use");
+    }
+
+    /** Node check where {@code mcgit.admin} satisfies every requirement. */
+    private static boolean hasPermission(CommandSender sender, String node) {
+        return sender.hasPermission(node) || sender.hasPermission(McGitPermissions.ADMIN);
     }
 
     /** Sends a legacy-formatted (§ codes) message via BaseComponent. */

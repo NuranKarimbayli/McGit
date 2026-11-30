@@ -3,11 +3,15 @@ package dev.mcgit.bukkit;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
+import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.UpdateChecker;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -26,6 +30,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private BukkitTask autoBackupTask;
     private BossBarManager bossBars;
     private DiscordNotifier discord;
+    private UpdateChecker updates;
+    private BukkitTask updateTask;
 
     @Override
     public void onEnable() {
@@ -56,6 +62,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         scheduleAutoBackup();
         startBossBar();
         startDiscord();
+        startUpdateChecker();
+        Bukkit.getPluginManager().registerEvents(new UpdateNotifyListener(this), this);
 
         getLogger().info("McGit enabled — server root: " + serverRoot
                 + ", branch: " + core.config().branch);
@@ -117,6 +125,14 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             bossBars.cleanup();
             bossBars = null;
         }
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
+        if (updates != null) {
+            updates.close();
+            updates = null;
+        }
     }
 
     /** Persists all worlds and player data; runs on the main thread. */
@@ -139,6 +155,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         scheduleAutoBackup(); // cancels any previous timer before re-registering
         startBossBar();
         startDiscord();
+        startUpdateChecker();
     }
 
     /** Creates the BossBar UI and hooks it to the current core's listener. */
@@ -161,6 +178,72 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                 new BukkitLogger(getLogger()),
                 Bukkit.getServer().getName(), "bukkit", core);
         core.addBackupListener(discord);
+    }
+
+    /**
+     * Starts the GitHub release check: one immediate async check plus a
+     * repeating timer. The HTTP work runs on the checker's own thread, so
+     * the Bukkit timer only ever submits a future.
+     */
+    private void startUpdateChecker() {
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
+        if (updates != null) {
+            updates.close();
+        }
+        McGitConfig cfg = core.config();
+        if (!cfg.updateCheckEnabled) {
+            updates = null;
+            return;
+        }
+        updates = new UpdateChecker(version(), new BukkitLogger(getLogger()));
+        checkForUpdates();
+        int hours = cfg.updateCheckIntervalHours;
+        if (hours > 0) {
+            long periodTicks = hours * 3600L * 20L;
+            updateTask = Bukkit.getScheduler().runTaskTimer(this,
+                    this::checkForUpdates, periodTicks, periodTicks);
+        }
+    }
+
+    /** Fires one async check; announces any newer release on the main thread. */
+    private void checkForUpdates() {
+        UpdateChecker u = updates;
+        if (u == null) {
+            return;
+        }
+        u.check().thenAccept(info -> {
+            if (info != null) {
+                Bukkit.getScheduler().runTask(this, () -> announceUpdate(info));
+            }
+        });
+    }
+
+    /** Logs to console and messages permitted online players about the update. */
+    private void announceUpdate(UpdateChecker.UpdateInfo info) {
+        McGitConfig cfg = core != null ? core.config() : null;
+        getLogger().info(info.describe(version()));
+        if (cfg == null || !cfg.updateNotifyPlayers) {
+            return;
+        }
+        String message = prefix() + "§e" + info.describe(version());
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
+                    || player.hasPermission(McGitPermissions.ADMIN)) {
+                player.sendMessage(message);
+            }
+        }
+    }
+
+    /** Plugin version from plugin.yml ({@code ${version}} is filtered at build). */
+    String version() {
+        return getDescription().getVersion();
+    }
+
+    UpdateChecker updates() {
+        return updates;
     }
 
     McGitCore core() {

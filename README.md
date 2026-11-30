@@ -108,9 +108,25 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
-| `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml` and reschedule |
+| `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml` and reschedule |
 
 Backends save all worlds before committing; proxies skip that step entirely.
+
+### Permissions
+
+`/mcgit` is gated by `mcgit.use`; each subcommand additionally requires its
+own node (all default to **op** in `plugin.yml` on Bukkit; grant them via
+your permissions plugin on proxies):
+
+| Node | Allows |
+|---|---|
+| `mcgit.use` | Run `/mcgit` at all |
+| `mcgit.backup` | `/mcgit backup` |
+| `mcgit.status` | `/mcgit status`, `log`, `last` |
+| `mcgit.diff` | `/mcgit diff` |
+| `mcgit.reload` | `/mcgit reload` |
+| `mcgit.update.notify` | Receive update notifications in chat |
+| `mcgit.admin` | **Implies every node above** |
 
 ### Dry-run diff
 
@@ -130,6 +146,28 @@ one instead of duplicating it; if the tree is clean it exits without an empty
 commit. The wait is bounded (~12 s) so shutdown is never hung by a slow push;
 anything unfinished is picked up by stale-lock cleanup on next start. Set to
 `false` to disable.
+
+## Update notifications
+
+On startup (and every `update-check.check-interval-hours`, default 24) McGit
+queries the GitHub Releases API for a newer version — asynchronously, with
+short timeouts, and silently ignored when offline or rate-limited. When a
+newer release is found:
+
+- the console logs `There is a newer version of McGit available: vX.Y.Z
+  (you are running vA.B.C). Download: <release URL>`
+- permitted online players (`mcgit.update.notify` or `mcgit.admin`) get a
+  chat message, and permitted players are told again when they join
+
+Config (`mcgit.yml`):
+
+```yaml
+update-check:
+  enabled: true
+  check-interval-hours: 24   # 0 = startup check only
+  notify-players: true       # announce to permitted online players
+  notify-on-join: true       # tell permitted players on join
+```
 
 ## BossBar progress (Bukkit/Paper only)
 

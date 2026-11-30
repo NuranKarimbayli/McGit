@@ -2,17 +2,22 @@ package dev.mcgit.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
 import com.velocitypowered.api.plugin.Plugin;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
+import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.UpdateChecker;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -30,7 +35,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.11",
+        version = "0.2.12",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -44,6 +49,8 @@ public final class McGitVelocityPlugin {
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
     private DiscordNotifier discord;
+    private UpdateChecker updates;
+    private ScheduledTask updateTask;
 
     @Inject
     public McGitVelocityPlugin(ProxyServer proxy, Logger logger,
@@ -73,6 +80,7 @@ public final class McGitVelocityPlugin {
 
         scheduleAutoBackup();
         startDiscord();
+        startUpdateChecker();
 
         logger.info("McGit enabled — proxy root: {}, branch: {}", serverRoot, core.config().branch);
     }
@@ -128,6 +136,31 @@ public final class McGitVelocityPlugin {
             core.close();
             core = null;
         }
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
+        if (updates != null) {
+            updates.close();
+            updates = null;
+        }
+    }
+
+    @Subscribe
+    public void onPostLogin(PostLoginEvent event) {
+        // Tell permitted players about a pending update as they join.
+        UpdateChecker checker = updates;
+        McGitCore c = core;
+        if (checker == null || checker.latest() == null || c == null
+                || !c.config().updateNotifyOnJoin) {
+            return;
+        }
+        Player player = event.getPlayer();
+        if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
+                || player.hasPermission(McGitPermissions.ADMIN)) {
+            player.sendRichMessage(PREFIX + "<yellow>"
+                    + checker.latest().describe(version()));
+        }
     }
 
     void reloadCore() throws IOException {
@@ -139,6 +172,7 @@ public final class McGitVelocityPlugin {
         core.start();
         scheduleAutoBackup();
         startDiscord();
+        startUpdateChecker();
     }
 
     /** Creates the Discord notifier (discord.yml) for the current core. */
@@ -151,6 +185,74 @@ public final class McGitVelocityPlugin {
                 new VelocityLogger(logger),
                 proxy.getVersion().getName(), "velocity", core);
         core.addBackupListener(discord);
+    }
+
+    /**
+     * Starts the GitHub release check: one immediate async check plus a
+     * repeating scheduler task. The HTTP work runs on the checker's own
+     * thread, so the Velocity task only ever submits a future.
+     */
+    private void startUpdateChecker() {
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
+        if (updates != null) {
+            updates.close();
+        }
+        McGitConfig cfg = core.config();
+        if (!cfg.updateCheckEnabled) {
+            updates = null;
+            return;
+        }
+        updates = new UpdateChecker(version(), new VelocityLogger(logger));
+        checkForUpdates();
+        int hours = cfg.updateCheckIntervalHours;
+        if (hours > 0) {
+            Duration interval = Duration.ofHours(hours);
+            updateTask = proxy.getScheduler()
+                    .buildTask(this, this::checkForUpdates)
+                    .delay(interval).repeat(interval).schedule();
+        }
+    }
+
+    /** Fires one async check; announces any newer release to players. */
+    private void checkForUpdates() {
+        UpdateChecker u = updates;
+        if (u == null) {
+            return;
+        }
+        u.check().thenAccept(info -> {
+            if (info != null) {
+                announceUpdate(info);
+            }
+        });
+    }
+
+    /** Logs to console and messages permitted online players about the update. */
+    private void announceUpdate(UpdateChecker.UpdateInfo info) {
+        McGitConfig cfg = core != null ? core.config() : null;
+        logger.info(info.describe(version()));
+        if (cfg == null || !cfg.updateNotifyPlayers) {
+            return;
+        }
+        String message = PREFIX + "<yellow>" + info.describe(version());
+        for (Player player : proxy.getAllPlayers()) {
+            if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
+                    || player.hasPermission(McGitPermissions.ADMIN)) {
+                player.sendRichMessage(message);
+            }
+        }
+    }
+
+    /** Plugin version from the {@code @Plugin} annotation literal. */
+    String version() {
+        Plugin annotation = getClass().getAnnotation(Plugin.class);
+        return annotation != null ? annotation.version() : "unknown";
+    }
+
+    UpdateChecker updates() {
+        return updates;
     }
 
     McGitCore core() {

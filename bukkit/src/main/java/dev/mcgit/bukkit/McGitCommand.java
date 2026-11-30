@@ -4,6 +4,7 @@ import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.RepoInfo;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
@@ -46,6 +47,14 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
         }
 
         String sub = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
+
+        // Granular per-subcommand permission; mcgit.admin implies all nodes.
+        String node = McGitPermissions.requiredNode(sub);
+        if (node != null && !hasPermission(sender, node)) {
+            sender.sendMessage(plugin.prefix() + "§cNo permission (§f" + node + "§c).");
+            return true;
+        }
+
         switch (sub) {
             case "backup" -> {
                 sender.sendMessage(plugin.prefix() + "Starting backup…");
@@ -74,10 +83,6 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                         : "Last backup: " + describe(last));
             }
             case "reload" -> {
-                if (!sender.hasPermission("mcgit.admin")) {
-                    sender.sendMessage(plugin.prefix() + "§cNo permission.");
-                    return true;
-                }
                 try {
                     plugin.reloadCore();
                     reply(sender, "McGit reloaded.");
@@ -88,6 +93,11 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
             default -> usage(sender);
         }
         return true;
+    }
+
+    /** Node check where {@code mcgit.admin} satisfies every requirement. */
+    private static boolean hasPermission(CommandSender sender, String node) {
+        return sender.hasPermission(node) || sender.hasPermission(McGitPermissions.ADMIN);
     }
 
     private void usage(CommandSender sender) {
