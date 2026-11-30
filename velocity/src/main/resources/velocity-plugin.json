@@ -8,5 +8,5 @@
     "Nuran"
   ],
   "dependencies": [],
-  "mainClass": "dev.mcgit.velocity.McGitVelocityPlugin"
+  "main": "dev.mcgit.velocity.McGitVelocityPlugin"
 }
