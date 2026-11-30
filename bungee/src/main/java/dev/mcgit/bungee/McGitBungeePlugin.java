@@ -1,6 +1,8 @@
 package dev.mcgit.bungee;
 
 import dev.mcgit.core.BackupResult;
+import dev.mcgit.core.BackupTrigger;
+import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
 import net.md_5.bungee.api.plugin.Plugin;
@@ -20,6 +22,7 @@ public final class McGitBungeePlugin extends Plugin {
     private volatile McGitCore core;
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
+    private DiscordNotifier discord;
 
     @Override
     public void onEnable() {
@@ -37,6 +40,7 @@ public final class McGitBungeePlugin extends Plugin {
         getProxy().getPluginManager().registerCommand(this, new McGitBungeeCommand(this));
 
         scheduleAutoBackup();
+        startDiscord();
 
         getLogger().info("McGit enabled — proxy root: " + serverRoot
                 + ", branch: " + core.config().branch);
@@ -65,7 +69,7 @@ public final class McGitBungeePlugin extends Plugin {
         if (c == null) {
             return;
         }
-        c.backupNow().thenAccept(result -> {
+        c.backupNow(BackupTrigger.AUTO).thenAccept(result -> {
             if (result.status() != BackupResult.Status.SUCCESS
                     && result.status() != BackupResult.Status.NOTHING_TO_COMMIT) {
                 getLogger().warning("Scheduled backup " + result.status()
@@ -81,8 +85,13 @@ public final class McGitBungeePlugin extends Plugin {
             autoBackupTask = null;
         }
         if (core != null) {
-            // Final backup (bounded) before the git thread is torn down.
+            // Final backup (bounded) before the git thread is torn down;
+            // the Discord notifier gets a moment to flush its webhook POST.
             core.shutdownBackup();
+            if (discord != null) {
+                discord.close();
+                discord = null;
+            }
             core.close();
             core = null;
         }
@@ -96,6 +105,19 @@ public final class McGitBungeePlugin extends Plugin {
                 getDataFolder().toPath().resolve("mcgit.yml"), new BungeeLogger(getLogger()));
         core.start();
         scheduleAutoBackup();
+        startDiscord();
+    }
+
+    /** Creates the Discord notifier (discord.yml) for the current core. */
+    private void startDiscord() {
+        if (discord != null) {
+            discord.close();
+        }
+        discord = new DiscordNotifier(
+                getDataFolder().toPath().resolve("discord.yml"),
+                new BungeeLogger(getLogger()),
+                getProxy().getName(), "bungee", core);
+        core.addBackupListener(discord);
     }
 
     McGitCore core() {

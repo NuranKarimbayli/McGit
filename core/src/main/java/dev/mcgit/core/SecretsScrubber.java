@@ -123,6 +123,28 @@ public final class SecretsScrubber {
     }
 
     /**
+     * Scrubs arbitrary text line-by-line with the same key/value rules as
+     * {@link #scrub} — used for outbound text (e.g. Discord webhook payloads)
+     * where there is no file extension to gate on. Only lines that look like
+     * {@code secret-key: value} assignments are touched.
+     */
+    public String scrubFreeText(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        String[] lines = text.split("\n", -1);
+        boolean changed = false;
+        for (int i = 0; i < lines.length; i++) {
+            String scrubbed = scrubLine(lines[i]);
+            if (!scrubbed.equals(lines[i])) {
+                lines[i] = scrubbed;
+                changed = true;
+            }
+        }
+        return changed ? String.join("\n", lines) : text;
+    }
+
+    /**
      * Scrubs a single line if it is a {@code key: value} or {@code key=value}
      * assignment whose key looks secret. Returns the line unchanged otherwise.
      */

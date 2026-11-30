@@ -1,6 +1,8 @@
 package dev.mcgit.bukkit;
 
 import dev.mcgit.core.BackupResult;
+import dev.mcgit.core.BackupTrigger;
+import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
 import org.bukkit.Bukkit;
@@ -23,6 +25,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private Path serverRoot;
     private BukkitTask autoBackupTask;
     private BossBarManager bossBars;
+    private DiscordNotifier discord;
 
     @Override
     public void onEnable() {
@@ -52,6 +55,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
         scheduleAutoBackup();
         startBossBar();
+        startDiscord();
 
         getLogger().info("McGit enabled — server root: " + serverRoot
                 + ", branch: " + core.config().branch);
@@ -82,7 +86,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         if (c == null) {
             return;
         }
-        c.backupNow().thenAccept(result -> {
+        c.backupNow(BackupTrigger.AUTO).thenAccept(result -> {
             if (result.status() != BackupResult.Status.SUCCESS
                     && result.status() != BackupResult.Status.NOTHING_TO_COMMIT) {
                 getLogger().warning("Scheduled backup " + result.status()
@@ -99,8 +103,13 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         }
         if (core != null) {
             // Final backup (bounded) before the git thread is torn down —
-            // the BossBar stays attached so players see it finish.
+            // the BossBar stays attached so players see it finish, and the
+            // Discord notifier gets a moment to flush its webhook POST.
             core.shutdownBackup();
+            if (discord != null) {
+                discord.close();
+                discord = null;
+            }
             core.close();
             core = null;
         }
@@ -129,6 +138,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         core.start();
         scheduleAutoBackup(); // cancels any previous timer before re-registering
         startBossBar();
+        startDiscord();
     }
 
     /** Creates the BossBar UI and hooks it to the current core's listener. */
@@ -138,7 +148,19 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         }
         bossBars = new BossBarManager(this,
                 getDataFolder().toPath().resolve("bossbar.yml"), core);
-        core.setBackupListener(bossBars);
+        core.addBackupListener(bossBars);
+    }
+
+    /** Creates the Discord notifier (discord.yml) for the current core. */
+    private void startDiscord() {
+        if (discord != null) {
+            discord.close();
+        }
+        discord = new DiscordNotifier(
+                getDataFolder().toPath().resolve("discord.yml"),
+                new BukkitLogger(getLogger()),
+                Bukkit.getServer().getName(), "bukkit", core);
+        core.addBackupListener(discord);
     }
 
     McGitCore core() {

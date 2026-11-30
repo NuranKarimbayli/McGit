@@ -67,6 +67,22 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
 - `GitService.commitAll` has an overload taking a `Consumer<BackupPhase>`
   that emits COMMITTING right before `git.commit()`.
 
+## M7 additions (v0.2.9)
+
+- `discord.yml` (all platforms): `DiscordConfigLoader` (core model) +
+  `DiscordNotifier` (core, implements `BackupListener`). Adapters create it
+  in `startDiscord()` and `core.addBackupListener(notifier)` — use
+  `addBackupListener`, NOT `setBackupListener` (that clears BossBar too).
+- `BackupTrigger` (MANUAL/AUTO/SHUTDOWN) + `BackupStats` (files/insertions/
+  deletions) ride on `BackupResult` via `withMeta(...)`; scheduled backups
+  call `backupNow(BackupTrigger.AUTO)`, `shutdownBackup()` uses SHUTDOWN.
+- HTTP: Apache HttpClient5 already bundled via JGit — do NOT add new HTTP
+  deps. POSTs run on a dedicated `mcgit-discord` daemon thread (5 s
+  timeouts); `close()` flushes ~3 s on disable. `webhook-url` accepts
+  `${ENV_VAR}`; only `https://` URLs are sent to.
+- Rendered embed text goes through `SecretsScrubber.scrubFreeText` before
+  sending — keep that call when touching `DiscordNotifier.render`.
+
 ## M7 additions (v0.2.8)
 
 - `/mcgit diff` on all adapters → `McGitCore.diff()` →

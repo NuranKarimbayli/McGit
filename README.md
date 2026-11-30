@@ -108,7 +108,7 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
-| `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml`, `bossbar.yml` and reschedule |
+| `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml` and reschedule |
 
 Backends save all worlds before committing; proxies skip that step entirely.
 
@@ -151,6 +151,38 @@ Highlights:
 All bar/sound work is marshalled onto the main thread; bars are removed on
 completion, `/mcgit reload`, and shutdown — they can never get stuck.
 `/mcgit reload` picks up `bossbar.yml` changes too.
+
+## Discord notifications (all platforms)
+
+McGit can post a Discord embed after every backup — success, failure, or
+"nothing to commit" — on Bukkit/Paper, Velocity, and BungeeCord alike. On
+first start it generates `plugins/McGit/discord.yml` (or
+`plugins/mcgit/discord.yml` on proxies) with `enabled: false`; to activate:
+
+1. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**,
+   copy the webhook URL.
+2. Paste it into `discord.yml` under `webhook-url` (or set
+   `webhook-url: "${MCGIT_DISCORD_WEBHOOK}"` and export that env var so the
+   URL never sits in a file), then set `enabled: true`.
+3. `/mcgit reload` or restart.
+
+Everything is customizable: `username`/`avatar-url` overrides, per-event
+toggles (`notify-on-success`, `notify-on-failure`, `notify-on-no-changes`,
+`notify-on-shutdown-backup`), an optional `failure-mention` role/user ping,
+and fully templated `success` / `failure` / `no-changes` embeds — `title`,
+`description`, `color` (`#RRGGBB`, `#RGB`, or decimal), `thumbnail-url`,
+`footer-text`/`footer-icon-url`, `timestamp`, and custom `fields`.
+
+Placeholders work in every text field: `{server}` `{platform}` `{branch}`
+`{commit}` `{short-commit}` `{files-changed}` `{insertions}` `{deletions}`
+`{pushed}` `{duration}` `{trigger}` (`manual`/`auto`/`shutdown`) `{error}`
+`{timestamp}`.
+
+Delivery is asynchronous on a dedicated thread with 5 s timeouts — a slow or
+down Discord can never stall a backup or shutdown, and webhook failures only
+log a warning (a successful git push is never marked failed). Rendered text
+passes through the secret scrubber, so `key: value` secrets can't leak into
+the channel. Blank or non-HTTPS webhook URLs are a silent no-op.
 
 ## Push rejection recovery
 

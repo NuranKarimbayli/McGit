@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,7 +51,12 @@ public final class McGitCore implements Closeable {
     private volatile WorldSaver worldSaver;
     private volatile ExecutorService executor;
     private volatile BackupResult lastResult;
-    private volatile BackupListener backupListener;
+    private final java.util.List<BackupListener> backupListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Trigger/stats of the in-flight or most recent backup (single backup at a time). */
+    private volatile BackupTrigger activeTrigger = BackupTrigger.MANUAL;
+    private volatile BackupStats activeStats = BackupStats.EMPTY;
+    private volatile long submittedNanos;
 
     public McGitCore(Path serverRoot, Path configFile, McGitLogger logger) {
         this.serverRoot = serverRoot;
@@ -63,15 +69,38 @@ public final class McGitCore implements Closeable {
         this.worldSaver = worldSaver;
     }
 
-    /** Optional: progress/result callbacks for UIs (BossBar, embeds, …). */
+    /** Replaces all backup listeners (progress/result callbacks for UIs). */
     public void setBackupListener(BackupListener backupListener) {
-        this.backupListener = backupListener;
+        backupListeners.clear();
+        if (backupListener != null) {
+            backupListeners.add(backupListener);
+        }
+    }
+
+    /** Adds a backup listener alongside existing ones (BossBar + Discord, …). */
+    public void addBackupListener(BackupListener backupListener) {
+        if (backupListener != null) {
+            backupListeners.add(backupListener);
+        }
     }
 
     private void emitPhase(BackupPhase phase) {
-        BackupListener l = backupListener;
-        if (l != null) {
-            l.onPhase(phase);
+        for (BackupListener l : backupListeners) {
+            try {
+                l.onPhase(phase);
+            } catch (Throwable t) {
+                logger.warn("BackupListener.onPhase failed: " + t);
+            }
+        }
+    }
+
+    private void emitResult(BackupResult r) {
+        for (BackupListener l : backupListeners) {
+            try {
+                l.onResult(r);
+            } catch (Throwable t) {
+                logger.warn("BackupListener.onResult failed: " + t);
+            }
         }
     }
 
@@ -119,6 +148,11 @@ public final class McGitCore implements Closeable {
         return config;
     }
 
+    /** Active secret scrubber — used by listeners that render git-derived text. */
+    public SecretsScrubber secretsScrubber() {
+        return scrubber;
+    }
+
     public BackupResult lastResult() {
         return lastResult;
     }
@@ -131,12 +165,23 @@ public final class McGitCore implements Closeable {
      * {@link #lastResult()}.
      */
     public CompletableFuture<BackupResult> backupNow() {
+        return backupNow(BackupTrigger.MANUAL);
+    }
+
+    /**
+     * As {@link #backupNow()} but records {@code trigger} on the resulting
+     * {@link BackupResult} for listeners (Discord notifications, logs).
+     */
+    public CompletableFuture<BackupResult> backupNow(BackupTrigger trigger) {
         if (!isStarted()) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.SHUTTING_DOWN));
         }
         if (!busy.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.ALREADY_RUNNING));
         }
+        activeTrigger = trigger != null ? trigger : BackupTrigger.MANUAL;
+        activeStats = BackupStats.EMPTY;
+        submittedNanos = System.nanoTime();
         try {
             if (worldSaver != null) {
                 emitPhase(BackupPhase.SAVING_WORLDS);
@@ -153,9 +198,11 @@ public final class McGitCore implements Closeable {
             future = CompletableFuture
                     .supplyAsync(this::doBackup, executor)
                     .handle((result, error) -> {
-                        BackupResult r = error != null
+                        BackupResult base = error != null
                                 ? BackupResult.of(BackupResult.Status.FAILED, String.valueOf(error))
                                 : result;
+                        BackupResult r = base.withMeta(activeTrigger, activeStats,
+                                (System.nanoTime() - submittedNanos) / 1_000_000);
                         // lastResult BEFORE busy=false: shutdownBackup() waits on
                         // the busy flag and must see the fresh result.
                         lastResult = r;
@@ -163,10 +210,7 @@ public final class McGitCore implements Closeable {
                         emitPhase(r.status() == BackupResult.Status.SUCCESS
                                 || r.status() == BackupResult.Status.NOTHING_TO_COMMIT
                                 ? BackupPhase.COMPLETED : BackupPhase.FAILED);
-                        BackupListener l = backupListener;
-                        if (l != null) {
-                            l.onResult(r);
-                        }
+                        emitResult(r);
                         return r;
                     });
         } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -230,7 +274,7 @@ public final class McGitCore implements Closeable {
             return r;
         }
         logger.info("Shutdown: running final backup…");
-        CompletableFuture<BackupResult> future = backupNow();
+        CompletableFuture<BackupResult> future = backupNow(BackupTrigger.SHUTDOWN);
         try {
             BackupResult result = future.get(SHUTDOWN_BACKUP_AWAIT_SECONDS, TimeUnit.SECONDS);
             if (result != null) {
@@ -349,14 +393,27 @@ public final class McGitCore implements Closeable {
             emitPhase(BackupPhase.STAGING);
             IgnoreManager.ensure(serverRoot, cfg);
 
+            // Diff stats for listeners (Discord embed fields). Must run
+            // BEFORE commitAll — afterwards the worktree is clean. A diff
+            // failure must never break a backup, so failures degrade to zero.
+            List<GitService.FileDiff> preview;
+            try {
+                preview = git.diffPreview(scrubber);
+            } catch (Exception e) {
+                logger.debug("Diff stats unavailable: " + e.getMessage());
+                preview = List.of();
+            }
+
             String message = renderMessage(cfg.commitMessage, cfg.branch);
             GitService.CommitResult commit = git.commitAll(
                     message, cfg.authorName, cfg.authorEmail, scrubber, this::emitPhase);
 
             if (commit.outcome() == GitService.CommitOutcome.NOTHING_TO_COMMIT) {
                 logger.debug("Backup: nothing to commit");
+                activeStats = BackupStats.EMPTY;
                 return BackupResult.of(BackupResult.Status.NOTHING_TO_COMMIT);
             }
+            activeStats = summarize(preview);
 
             boolean pushed = false;
             if (cfg.autoPush) {
@@ -380,6 +437,22 @@ public final class McGitCore implements Closeable {
             logger.error("Backup failed", e);
             return BackupResult.of(BackupResult.Status.FAILED, abbreviate(e));
         }
+    }
+
+    /** Aggregates per-file diff stats; -1 (too large/binary) counts as 0 lines. */
+    private static BackupStats summarize(List<GitService.FileDiff> diffs) {
+        int files = diffs.size();
+        int ins = 0;
+        int del = 0;
+        for (GitService.FileDiff d : diffs) {
+            if (d.addedLines() > 0) {
+                ins += d.addedLines();
+            }
+            if (d.removedLines() > 0) {
+                del += d.removedLines();
+            }
+        }
+        return new BackupStats(files, ins, del);
     }
 
     private synchronized GitService gitService() {

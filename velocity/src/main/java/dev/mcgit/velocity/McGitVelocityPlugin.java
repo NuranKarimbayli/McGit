@@ -9,6 +9,8 @@ import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.mcgit.core.BackupResult;
+import dev.mcgit.core.BackupTrigger;
+import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
 import org.slf4j.Logger;
@@ -28,7 +30,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.8",
+        version = "0.2.9",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -41,6 +43,7 @@ public final class McGitVelocityPlugin {
     private volatile McGitCore core;
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
+    private DiscordNotifier discord;
 
     @Inject
     public McGitVelocityPlugin(ProxyServer proxy, Logger logger,
@@ -69,6 +72,7 @@ public final class McGitVelocityPlugin {
                 new McGitVelocityCommand(this));
 
         scheduleAutoBackup();
+        startDiscord();
 
         logger.info("McGit enabled — proxy root: {}, branch: {}", serverRoot, core.config().branch);
     }
@@ -98,7 +102,7 @@ public final class McGitVelocityPlugin {
         if (c == null) {
             return;
         }
-        c.backupNow().thenAccept(result -> {
+        c.backupNow(BackupTrigger.AUTO).thenAccept(result -> {
             if (result.status() != BackupResult.Status.SUCCESS
                     && result.status() != BackupResult.Status.NOTHING_TO_COMMIT) {
                 logger.warn("Scheduled backup {}{}", result.status(),
@@ -114,8 +118,13 @@ public final class McGitVelocityPlugin {
             autoBackupTask = null;
         }
         if (core != null) {
-            // Final backup (bounded) before the git thread is torn down.
+            // Final backup (bounded) before the git thread is torn down;
+            // the Discord notifier gets a moment to flush its webhook POST.
             core.shutdownBackup();
+            if (discord != null) {
+                discord.close();
+                discord = null;
+            }
             core.close();
             core = null;
         }
@@ -129,6 +138,19 @@ public final class McGitVelocityPlugin {
                 new VelocityLogger(logger));
         core.start();
         scheduleAutoBackup();
+        startDiscord();
+    }
+
+    /** Creates the Discord notifier (discord.yml) for the current core. */
+    private void startDiscord() {
+        if (discord != null) {
+            discord.close();
+        }
+        discord = new DiscordNotifier(
+                dataDirectory.resolve("discord.yml"),
+                new VelocityLogger(logger),
+                proxy.getVersion().getName(), "velocity", core);
+        core.addBackupListener(discord);
     }
 
     McGitCore core() {
