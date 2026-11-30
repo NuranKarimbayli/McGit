@@ -175,10 +175,10 @@ public final class DiscordNotifier implements BackupListener, Closeable {
         }
         // Discord requires footer.text — only emit a footer when text exists.
         if (embed.footerText() != null && !embed.footerText().isBlank()) {
-            sb.append("\"footer\":{");
-            kv(sb, "text", render(embed.footerText(), ctx, scrubber));
+            sb.append("\"footer\":{\"text\":")
+                    .append(json(render(embed.footerText(), ctx, scrubber)));
             if (embed.footerIconUrl() != null && !embed.footerIconUrl().isBlank()) {
-                sb.append("\"icon_url\":").append(json(embed.footerIconUrl()));
+                sb.append(",\"icon_url\":").append(json(embed.footerIconUrl()));
             }
             sb.append("},");
         }

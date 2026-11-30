@@ -10,6 +10,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -90,6 +92,31 @@ class DiscordNotifierTest {
         assertTrue(json.contains("\"inline\":true"));
         // No mention configured → no top-level content field.
         assertFalse(json.contains("\"content\""));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void payloadIsValidJsonIncludingFooter() {
+        // Regression: the footer object used to emit a trailing comma
+        // ("footer":{"text":"x",}) → Discord 400 "invalid JSON".
+        DiscordNotifier n = notifierNoCore();
+        DiscordConfig cfg = DiscordConfig.defaults();
+        BackupResult r = BackupResult.success("abcdef1234567890", true)
+                .withMeta(BackupTrigger.MANUAL, new BackupStats(1, 2, 3), 900);
+
+        // Default success embed HAS a footer — exercises the fixed path.
+        String json = n.buildPayload(cfg, cfg.success, "", r);
+        Map<String, Object> parsed = new org.yaml.snakeyaml.Yaml().load(json);
+        assertNotNull(parsed);
+        assertEquals("McGit", parsed.get("username"));
+        List<Map<String, Object>> embeds =
+                (List<Map<String, Object>>) parsed.get("embeds");
+        assertEquals(1, embeds.size());
+        Map<String, Object> embed = embeds.get(0);
+        assertTrue(embed.get("title").toString().contains("test-server"));
+        assertNotNull(embed.get("footer"));
+        assertTrue(embed.get("footer").toString().contains("abcdef1"));
+        assertFalse(json.contains("\",}") || json.contains("\",]"));
     }
 
     @Test
