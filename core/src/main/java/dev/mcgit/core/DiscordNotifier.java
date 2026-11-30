@@ -153,21 +153,31 @@ public final class DiscordNotifier implements BackupListener, Closeable {
         StringBuilder sb = new StringBuilder(512);
         sb.append('{');
         kv(sb, "username", cfg.username);
-        kv(sb, "avatar_url", cfg.avatarUrl);
+        // Discord rejects blank optional strings — omit them entirely.
+        if (cfg.avatarUrl != null && !cfg.avatarUrl.isBlank()) {
+            kv(sb, "avatar_url", cfg.avatarUrl);
+        }
         if (!mention.isBlank()) {
             kv(sb, "content", mention);
         }
         sb.append("\"embeds\":[{");
-        kv(sb, "title", render(embed.title(), ctx, scrubber));
-        kv(sb, "description", render(embed.description(), ctx, scrubber));
+        String title = render(embed.title(), ctx, scrubber);
+        String description = render(embed.description(), ctx, scrubber);
+        if (!title.isBlank()) {
+            kv(sb, "title", title);
+        }
+        if (!description.isBlank()) {
+            kv(sb, "description", description);
+        }
         sb.append("\"color\":").append(embed.color()).append(',');
         if (!embed.thumbnailUrl().isBlank()) {
             sb.append("\"thumbnail\":{\"url\":").append(json(embed.thumbnailUrl())).append("},");
         }
-        if (!embed.footerText().isBlank() || !embed.footerIconUrl().isBlank()) {
+        // Discord requires footer.text — only emit a footer when text exists.
+        if (embed.footerText() != null && !embed.footerText().isBlank()) {
             sb.append("\"footer\":{");
             kv(sb, "text", render(embed.footerText(), ctx, scrubber));
-            if (!embed.footerIconUrl().isBlank()) {
+            if (embed.footerIconUrl() != null && !embed.footerIconUrl().isBlank()) {
                 sb.append("\"icon_url\":").append(json(embed.footerIconUrl()));
             }
             sb.append("},");
@@ -175,10 +185,17 @@ public final class DiscordNotifier implements BackupListener, Closeable {
         if (embed.timestamp()) {
             sb.append("\"timestamp\":").append(json(Instant.now().toString())).append(',');
         }
-        if (!embed.fields().isEmpty()) {
+        // Discord rejects fields with blank name or value — skip them.
+        List<DiscordConfig.EmbedField> visible = embed.fields().stream()
+                .filter(f -> {
+                    String n = render(f.name(), ctx, scrubber);
+                    String v = render(f.value(), ctx, scrubber);
+                    return !n.isBlank() && !v.isBlank();
+                }).toList();
+        if (!visible.isEmpty()) {
             sb.append("\"fields\":[");
-            for (int i = 0; i < embed.fields().size(); i++) {
-                DiscordConfig.EmbedField f = embed.fields().get(i);
+            for (int i = 0; i < visible.size(); i++) {
+                DiscordConfig.EmbedField f = visible.get(i);
                 if (i > 0) sb.append(',');
                 sb.append('{');
                 kv(sb, "name", render(f.name(), ctx, scrubber));
@@ -303,7 +320,15 @@ public final class DiscordNotifier implements BackupListener, Closeable {
             try (CloseableHttpResponse resp = http().execute(post)) {
                 int code = resp.getCode();
                 if (code < 200 || code >= 300) {
-                    log.warn("Discord webhook returned HTTP " + code);
+                    // Discord returns a JSON error body explaining the 400 —
+                    // surface it so misconfigurations are self-diagnosing.
+                    String body = resp.getEntity() != null
+                            ? org.apache.hc.core5.http.io.entity.EntityUtils
+                                    .toString(resp.getEntity(),
+                                            java.nio.charset.StandardCharsets.UTF_8)
+                            : "";
+                    log.warn("Discord webhook returned HTTP " + code
+                            + (body.isBlank() ? "" : " — " + body));
                 }
             }
         } catch (Exception e) {
