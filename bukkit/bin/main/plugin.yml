@@ -1,0 +1,19 @@
+name: McGit
+version: 0.1.0
+main: dev.mcgit.bukkit.McGitBukkitPlugin
+api-version: '1.20'
+author: Nuran
+description: Git-backed backup of server configuration, committed to a single repository with one branch per server.
+commands:
+  mcgit:
+    description: Manage McGit backups
+    usage: /mcgit <backup|status|log|last|reload>
+    permission: mcgit.use
+    permission-message: §cYou do not have permission to use McGit.
+permissions:
+  mcgit.use:
+    description: Allows use of /mcgit backup, status, last
+    default: op
+  mcgit.admin:
+    description: Allows /mcgit reload
+    default: op

@@ -5,6 +5,7 @@ import org.eclipse.jgit.api.MergeResult;
 import org.eclipse.jgit.api.ResetCommand;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.api.errors.JGitInternalException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectInserter;
@@ -31,6 +32,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -43,6 +46,14 @@ public final class GitService implements Closeable {
 
     /** Tree object id of an empty tree; used to detect "nothing to commit" on unborn HEAD. */
     private static final ObjectId EMPTY_TREE = ObjectId.fromString("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+
+    /**
+     * Directories skipped by the locked-file diagnostic scan — heavy runtime
+     * dirs that are gitignored anyway, so {@code git add} never reads them.
+     */
+    private static final Set<String> SCAN_SKIP_DIRS = Set.of(
+            ".git", "logs", "cache", "libraries", "versions", ".paper",
+            "crash-reports", "bundler");
 
     private final Path workDir;
     private final McGitLogger log;
@@ -186,8 +197,11 @@ public final class GitService implements Closeable {
                                   java.util.function.Consumer<BackupPhase> phaseListener)
             throws Exception {
         long start = System.nanoTime();
-        // Stage everything not excluded by .gitignore.
-        git.add().addFilepattern(".").call();
+        // Stage everything not excluded by .gitignore. On Windows another
+        // process (antivirus, indexer, the server itself) can briefly lock a
+        // file — JGit surfaces that as JGitInternalException wrapping an
+        // IOException — so retry a few times before giving up.
+        stageAllWithRetry();
 
         Repository repo = git.getRepository();
         int untracked = untrackIgnoredFiles(repo);
@@ -225,6 +239,93 @@ public final class GitService implements Closeable {
         log.info("Committed " + commit.name().substring(0, 7) + " — " + firstLine(message)
                 + " (" + ms + "ms)");
         return CommitResult.committed(commit.name());
+    }
+
+    /**
+     * {@code git add .} with retries for transient file locks (Windows
+     * antivirus/indexer races). After the final attempt, scans the worktree
+     * for an unreadable file so the error names the culprit.
+     */
+    private void stageAllWithRetry() throws Exception {
+        JGitInternalException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                git.add().addFilepattern(".").call();
+                return;
+            } catch (JGitInternalException e) {
+                last = e;
+                if (attempt < 3) {
+                    log.warn("git add failed (attempt " + attempt
+                            + "/3) — possibly a locked file, retrying…");
+                    Thread.sleep(600);
+                }
+            }
+        }
+        String locked = findUnreadableFile();
+        String hint = locked != null
+                ? " Locked file: " + locked + "."
+                : "";
+        throw new IOException(
+                "git add failed — a file appears to be locked by another process."
+                        + hint + " On Windows this is usually antivirus/Defender"
+                        + " or another program holding the file open; close it and retry.",
+                last);
+    }
+
+    /**
+     * Best-effort scan for a worktree file that cannot be opened for reading.
+     * Skips heavy gitignored dirs and {@code *.jar} files (never staged anyway).
+     * Only runs on the failure path.
+     */
+    private String findUnreadableFile() {
+        try (Stream<Path> walk = Files.walk(workDir)) {
+            return walk
+                    .filter(Files::isRegularFile)
+                    .filter(p -> !p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))
+                    .filter(p -> {
+                        for (Path part : workDir.relativize(p)) {
+                            String name = part.toString().toLowerCase(Locale.ROOT);
+                            if (SCAN_SKIP_DIRS.contains(name)
+                                    || name.startsWith("world")) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    })
+                    .filter(p -> {
+                        try (InputStream in = Files.newInputStream(p)) {
+                            return false;
+                        } catch (IOException e) {
+                            return true;
+                        }
+                    })
+                    .findFirst()
+                    .map(p -> workDir.relativize(p).toString())
+                    .orElse(null);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Reads a worktree file, retrying briefly on transient locks. */
+    private static byte[] readWithRetry(Path file) throws IOException {
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try (InputStream in = Files.newInputStream(file)) {
+                return in.readAllBytes();
+            } catch (IOException e) {
+                last = e;
+                if (attempt < 3) {
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                    }
+                }
+            }
+        }
+        throw last;
     }
 
     /**
@@ -315,7 +416,14 @@ public final class GitService implements Closeable {
                 if (!Files.isRegularFile(file)) {
                     continue;
                 }
-                byte[] original = Files.readAllBytes(file);
+                byte[] original;
+                try {
+                    original = readWithRetry(file);
+                } catch (IOException e) {
+                    throw new IOException("Cannot read " + path
+                            + " for secret scrubbing — file may be locked"
+                            + " by another process: " + e.getMessage(), e);
+                }
                 byte[] scrubbed = scrubber.scrub(path, original);
                 if (scrubbed == original) {
                     continue;
