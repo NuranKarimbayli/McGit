@@ -13,11 +13,14 @@ import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
 import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.Messages;
 import dev.mcgit.core.UpdateChecker;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -35,7 +38,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.12",
+        version = "0.2.13",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -51,6 +54,7 @@ public final class McGitVelocityPlugin {
     private DiscordNotifier discord;
     private UpdateChecker updates;
     private ScheduledTask updateTask;
+    private volatile Messages messages = Messages.empty();
 
     @Inject
     public McGitVelocityPlugin(ProxyServer proxy, Logger logger,
@@ -81,6 +85,7 @@ public final class McGitVelocityPlugin {
         scheduleAutoBackup();
         startDiscord();
         startUpdateChecker();
+        reloadMessages();
 
         logger.info("McGit enabled — proxy root: {}, branch: {}", serverRoot, core.config().branch);
     }
@@ -158,8 +163,11 @@ public final class McGitVelocityPlugin {
         Player player = event.getPlayer();
         if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                 || player.hasPermission(McGitPermissions.ADMIN)) {
-            player.sendRichMessage(PREFIX + "<yellow>"
-                    + checker.latest().describe(version()));
+            player.sendMessage(LegacyComponentSerializer.legacyAmpersand()
+                    .deserialize(PREFIX + messages.t("update.available",
+                            "latest", checker.latest().tag(),
+                            "current", version(),
+                            "url", checker.latest().url())));
         }
     }
 
@@ -173,6 +181,23 @@ public final class McGitVelocityPlugin {
         scheduleAutoBackup();
         startDiscord();
         startUpdateChecker();
+        reloadMessages();
+    }
+
+    /**
+     * (Re)loads {@code languages/<locale>.yml} for the configured
+     * {@code mcgit.yml → language}. Safe to call on any thread.
+     */
+    void reloadMessages() {
+        LanguageManager lm = new LanguageManager(dataDirectory);
+        String locale = core != null && core.config() != null
+                ? core.config().language : LanguageManager.DEFAULT_LOCALE;
+        try {
+            lm.ensureDefaults(new VelocityLogger(logger));
+        } catch (IOException e) {
+            logger.warn("Could not create languages/ dir: {}", e.getMessage());
+        }
+        messages = lm.load(locale, new VelocityLogger(logger));
     }
 
     /** Creates the Discord notifier (discord.yml) for the current core. */
@@ -232,15 +257,18 @@ public final class McGitVelocityPlugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        logger.info(info.describe(version()));
+        logger.info(messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url()));
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }
-        String message = PREFIX + "<yellow>" + info.describe(version());
+        String message = PREFIX + messages.t("update.available",
+                "latest", info.tag(), "current", version(), "url", info.url());
         for (Player player : proxy.getAllPlayers()) {
             if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                     || player.hasPermission(McGitPermissions.ADMIN)) {
-                player.sendRichMessage(message);
+                player.sendMessage(LegacyComponentSerializer.legacyAmpersand()
+                        .deserialize(message));
             }
         }
     }
@@ -251,6 +279,11 @@ public final class McGitVelocityPlugin {
         return annotation != null ? annotation.version() : "unknown";
     }
 
+    /** Localized UI strings for the configured {@code language}. */
+    Messages messages() {
+        return messages;
+    }
+
     UpdateChecker updates() {
         return updates;
     }
@@ -259,6 +292,6 @@ public final class McGitVelocityPlugin {
         return core;
     }
 
-    /** MiniMessage prefix shared by all command replies. */
-    static final String PREFIX = "<dark_gray>[<aqua>McGit</aqua><dark_gray>]</dark_gray> <gray>";
+    /** Prefix in legacy {@code &} codes — rendered via legacyAmpersand(). */
+    static final String PREFIX = "&8[&bMcGit&8]&7 ";
 }

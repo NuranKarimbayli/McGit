@@ -29,8 +29,11 @@ final class McGitBungeeUpdateListener implements Listener {
         if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                 || player.hasPermission(McGitPermissions.ADMIN)) {
             player.sendMessage(net.md_5.bungee.api.chat.TextComponent
-                    .fromLegacyText(plugin.prefix() + "§e"
-                            + checker.latest().describe(plugin.version())));
+                    .fromLegacyText(McGitBungeeCommand.color(
+                            plugin.prefix() + plugin.messages().t("update.available",
+                                    "latest", checker.latest().tag(),
+                                    "current", plugin.version(),
+                                    "url", checker.latest().url()))));
         }
     }
 }

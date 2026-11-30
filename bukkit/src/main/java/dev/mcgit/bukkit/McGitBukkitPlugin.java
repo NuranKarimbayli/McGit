@@ -5,10 +5,13 @@ import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
+import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitPaths;
 import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.Messages;
 import dev.mcgit.core.UpdateChecker;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
@@ -32,6 +35,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private DiscordNotifier discord;
     private UpdateChecker updates;
     private BukkitTask updateTask;
+    private volatile Messages messages = Messages.empty();
 
     @Override
     public void onEnable() {
@@ -59,6 +63,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         mcgit.setExecutor(command);
         mcgit.setTabCompleter(command);
 
+        reloadMessages();
         scheduleAutoBackup();
         startBossBar();
         startDiscord();
@@ -152,10 +157,27 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                 getDataFolder().toPath().resolve("mcgit.yml"), new BukkitLogger(getLogger()));
         core.setWorldSaver(this::saveAllWorlds);
         core.start();
+        reloadMessages();
         scheduleAutoBackup(); // cancels any previous timer before re-registering
         startBossBar();
         startDiscord();
         startUpdateChecker();
+    }
+
+    /**
+     * (Re)loads {@code languages/<locale>.yml} for the configured
+     * {@code mcgit.yml → language}. Safe to call on any thread.
+     */
+    void reloadMessages() {
+        LanguageManager lm = new LanguageManager(getDataFolder().toPath());
+        String locale = core != null && core.config() != null
+                ? core.config().language : LanguageManager.DEFAULT_LOCALE;
+        try {
+            lm.ensureDefaults(new BukkitLogger(getLogger()));
+        } catch (IOException e) {
+            getLogger().warning("Could not create languages/ dir: " + e.getMessage());
+        }
+        messages = lm.load(locale, new BukkitLogger(getLogger()));
     }
 
     /** Creates the BossBar UI and hooks it to the current core's listener. */
@@ -224,15 +246,17 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        getLogger().info(info.describe(version()));
+        getLogger().info(messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url()));
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }
-        String message = prefix() + "§e" + info.describe(version());
+        String message = prefix() + messages.t("update.available",
+                "latest", info.tag(), "current", version(), "url", info.url());
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                     || player.hasPermission(McGitPermissions.ADMIN)) {
-                player.sendMessage(message);
+                player.sendMessage(ChatColor.translateAlternateColorCodes('&', message));
             }
         }
     }
@@ -240,6 +264,11 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     /** Plugin version from plugin.yml ({@code ${version}} is filtered at build). */
     String version() {
         return getDescription().getVersion();
+    }
+
+    /** Localized UI strings for the configured {@code language}. */
+    Messages messages() {
+        return messages;
     }
 
     UpdateChecker updates() {

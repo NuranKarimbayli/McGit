@@ -108,7 +108,7 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
-| `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml` and reschedule |
+| `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages and reschedule |
 
 Backends save all worlds before committing; proxies skip that step entirely.
 
@@ -168,6 +168,36 @@ update-check:
   notify-players: true       # announce to permitted online players
   notify-on-join: true       # tell permitted players on join
 ```
+
+## Languages & localization
+
+McGit ships with `en_us.yml` and `ru_ru.yml`. On startup the plugin creates
+`languages/` inside its data folder and extracts the bundled files there —
+existing files are **never overwritten**, so your edits survive updates.
+
+Select a language in `mcgit.yml` (applies on `/mcgit reload`):
+
+```yaml
+language: "en_us"   # or "ru_ru", or any custom <locale>.yml you add
+```
+
+### Custom translations
+
+Drop a file like `languages/tr_tr.yml` (or `de_de.yml`, `az_az.yml`, …) into
+the data folder, copy `en_us.yml` as a template, translate the values, and set
+`language: "tr_tr"`. File names are sanitized (`tr-tr`, `TR_TR` → `tr_tr.yml`);
+path-traversal characters are rejected.
+
+### Fallbacks
+
+- Missing keys in a custom file fall back to bundled `en_us.yml`.
+- A missing/invalid language file falls back to `en_us` entirely.
+- Messages never render as raw `null` — unknown keys log a warning and return
+  the key itself.
+- Console/diagnostic output stays in English; localization covers all
+  player/admin-facing command replies, status/diff output, permission
+  denials, and update notifications. Strings use legacy `&` color codes —
+  Bukkit/Bungee translate them to `§`, Velocity renders them through Adventure.
 
 ## BossBar progress (Bukkit/Paper only)
 

@@ -18,6 +18,8 @@ public final class McGitConfig {
 
     public final String repoUrl;
     public final String branch;
+    /** UI locale — a {@code languages/<locale>.yml} file name without extension. */
+    public final String language;
 
     public final String authorName;
     public final String authorEmail;
@@ -52,6 +54,7 @@ public final class McGitConfig {
     private McGitConfig(Builder b) {
         this.repoUrl = b.repoUrl;
         this.branch = b.branch;
+        this.language = b.language;
         this.authorName = b.authorName;
         this.authorEmail = b.authorEmail;
         this.commitMessage = b.commitMessage;
@@ -87,6 +90,7 @@ public final class McGitConfig {
     public static final class Builder {
         private String repoUrl = "";
         private String branch = "servers/default";
+        private String language = "en_us";
         private String authorName = "McGit";
         private String authorEmail = "mcgit@localhost";
         private String commitMessage = "mcgit backup {timestamp}";
@@ -108,6 +112,7 @@ public final class McGitConfig {
 
         public Builder repoUrl(String v) { this.repoUrl = v; return this; }
         public Builder branch(String v) { this.branch = v; return this; }
+        public Builder language(String v) { this.language = v; return this; }
         public Builder authorName(String v) { this.authorName = v; return this; }
         public Builder authorEmail(String v) { this.authorEmail = v; return this; }
         public Builder commitMessage(String v) { this.commitMessage = v; return this; }

@@ -1,0 +1,48 @@
+# McGit UI strings — Russian (ru_ru)
+#
+# Missing keys automatically fall back to en_us, so this file only needs
+# the keys you want to translate. Placeholders like {node}, {commit}
+# are substituted at runtime; & color codes work the same as en_us.yml.
+
+command.not-running: "&cMcGit не запущен."
+command.starting-backup: "&7Запуск резервного копирования…"
+command.reloaded: "&aMcGit перезагружен."
+command.reload-failed: "&cОшибка перезагрузки: &f{error}"
+command.usage: "&7Использование: &f/mcgit <backup|status|log|last|diff|reload>"
+command.log-count-usage: "&cИспользование: &f/mcgit log [count]"
+command.no-permission: "&cНет прав (&f{node}&c)."
+command.no-backup-yet: "&7Резервных копий ещё не было."
+command.last-backup: "&7Последняя копия: {result}"
+
+result.success: "&aКопирование завершено{commit} {state}"
+result.state-pushed: "&7— отправлено"
+result.state-local: "&7— сохранено локально"
+result.nothing: "&7Нечего коммитить."
+result.push-rejected: "&eЗакоммичено локально, но push отклонён: &f{detail}"
+result.already-running: "&eКопирование уже выполняется."
+result.shutting-down: "&cMcGit завершает работу."
+result.failed: "&cКопирование не удалось: &f{detail}"
+
+status.no-repo: "&7Git-репозиторий ещё не создан — выполните &f/mcgit backup &7для инициализации."
+status.branch: "&7Ветка: &f{branch}"
+status.head: "&7HEAD: &f{commit} &8{message}"
+status.worktree: "&7Рабочая копия: {state}"
+status.worktree-clean: "&aчиста"
+status.worktree-dirty: "&eесть изменения"
+status.remote: "&7Удалённый репозиторий: {state}"
+status.remote-yes: "&aнастроен"
+status.remote-no: "&eне настроен"
+
+log.empty: "&7Коммитов пока нет."
+log.header: "&7Последние коммиты:"
+log.line: "&f{id} &8{message}"
+
+diff.empty: "&7Нет незакоммиченных изменений — рабочая копия чиста."
+diff.header: "&7Незакоммиченные изменения (&f{count}&7):"
+diff.suffix-binary: " &8(двоичный файл)"
+diff.suffix-large: " &8(слишком большой для diff)"
+diff.suffix-count: " &7(+{added} -{removed})"
+diff.suffix-untracked: " &8не отслеживается"
+
+update.console: "Доступна новая версия McGit: {latest} (у вас {current}). Скачать: {url}"
+update.available: "Доступна новая версия McGit: &e{latest}&r (у вас &f{current}&r). Скачать: &b{url}"

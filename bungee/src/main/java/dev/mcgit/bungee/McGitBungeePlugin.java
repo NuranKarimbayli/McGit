@@ -3,10 +3,12 @@ package dev.mcgit.bungee;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPaths;
 import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.Messages;
 import dev.mcgit.core.UpdateChecker;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
@@ -30,6 +32,7 @@ public final class McGitBungeePlugin extends Plugin {
     private DiscordNotifier discord;
     private UpdateChecker updates;
     private ScheduledTask updateTask;
+    private volatile Messages messages = Messages.empty();
 
     @Override
     public void onEnable() {
@@ -49,6 +52,7 @@ public final class McGitBungeePlugin extends Plugin {
         scheduleAutoBackup();
         startDiscord();
         startUpdateChecker();
+        reloadMessages();
         getProxy().getPluginManager().registerListener(this,
                 new McGitBungeeUpdateListener(this));
 
@@ -125,6 +129,23 @@ public final class McGitBungeePlugin extends Plugin {
         scheduleAutoBackup();
         startDiscord();
         startUpdateChecker();
+        reloadMessages();
+    }
+
+    /**
+     * (Re)loads {@code languages/<locale>.yml} for the configured
+     * {@code mcgit.yml → language}. Safe to call on any thread.
+     */
+    void reloadMessages() {
+        LanguageManager lm = new LanguageManager(getDataFolder().toPath());
+        String locale = core != null && core.config() != null
+                ? core.config().language : LanguageManager.DEFAULT_LOCALE;
+        try {
+            lm.ensureDefaults(new BungeeLogger(getLogger()));
+        } catch (IOException e) {
+            getLogger().warning("Could not create languages/ dir: " + e.getMessage());
+        }
+        messages = lm.load(locale, new BungeeLogger(getLogger()));
     }
 
     /** Creates the Discord notifier (discord.yml) for the current core. */
@@ -182,15 +203,18 @@ public final class McGitBungeePlugin extends Plugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        getLogger().info(info.describe(version()));
+        getLogger().info(messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url()));
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }
-        String message = prefix() + "§e" + info.describe(version());
+        String message = prefix() + messages.t("update.available",
+                "latest", info.tag(), "current", version(), "url", info.url());
         for (ProxiedPlayer player : getProxy().getPlayers()) {
             if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                     || player.hasPermission(McGitPermissions.ADMIN)) {
-                player.sendMessage(TextComponent.fromLegacyText(message));
+                player.sendMessage(TextComponent.fromLegacyText(
+                        McGitBungeeCommand.color(message)));
             }
         }
     }
@@ -198,6 +222,11 @@ public final class McGitBungeePlugin extends Plugin {
     /** Plugin version from plugin.yml ({@code ${version}} is filtered at build). */
     String version() {
         return getDescription().getVersion();
+    }
+
+    /** Localized UI strings for the configured {@code language}. */
+    Messages messages() {
+        return messages;
     }
 
     UpdateChecker updates() {

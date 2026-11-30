@@ -5,8 +5,10 @@ import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
+import dev.mcgit.core.Messages;
 import dev.mcgit.core.RepoInfo;
 import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -25,6 +27,8 @@ import java.util.concurrent.CompletableFuture;
  * backupNow() is invoked on the main thread (command dispatch guarantees this)
  * so the WorldSaver runs safely; all replies are marshalled back to the main
  * thread via the scheduler since git work completes on the mcgit-git thread.
+ * All user-facing text comes from {@code languages/<locale>.yml} via
+ * {@link Messages}; {@code &} color codes are translated to § on send.
  */
 final class McGitCommand implements CommandExecutor, TabCompleter {
 
@@ -37,12 +41,16 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
         this.plugin = plugin;
     }
 
+    private Messages m() {
+        return plugin.messages();
+    }
+
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
                              @NotNull String label, @NotNull String[] args) {
         McGitCore core = plugin.core();
         if (core == null || !core.isStarted()) {
-            sender.sendMessage(plugin.prefix() + "§cMcGit is not running.");
+            tell(sender, m().t("command.not-running"));
             return true;
         }
 
@@ -51,43 +59,44 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
         // Granular per-subcommand permission; mcgit.admin implies all nodes.
         String node = McGitPermissions.requiredNode(sub);
         if (node != null && !hasPermission(sender, node)) {
-            sender.sendMessage(plugin.prefix() + "§cNo permission (§f" + node + "§c).");
+            tell(sender, m().t("command.no-permission", "node", node));
             return true;
         }
 
         switch (sub) {
             case "backup" -> {
-                sender.sendMessage(plugin.prefix() + "Starting backup…");
+                tell(sender, m().t("command.starting-backup"));
                 CompletableFuture<BackupResult> future = core.backupNow();
-                future.thenAccept(result -> reply(sender, describe(result)));
+                future.thenAccept(result -> reply(sender, describe(result, m())));
             }
-            case "status" -> core.status().thenAccept(info -> reply(sender, describe(info)));
-            case "diff" -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs)));
+            case "status" -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
+            case "diff" -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
             case "log" -> {
                 int count = 10;
                 if (args.length > 1) {
                     try {
                         count = Integer.parseInt(args[1]);
                     } catch (NumberFormatException e) {
-                        reply(sender, "§cUsage: §f/mcgit log [count]");
+                        tell(sender, m().t("command.log-count-usage"));
                         return true;
                     }
                 }
                 count = Math.min(Math.max(count, 1), 50);
-                core.log(count).thenAccept(commits -> reply(sender, describeLog(commits)));
+                core.log(count).thenAccept(commits -> reply(sender, describeLog(commits, m())));
             }
             case "last" -> {
                 BackupResult last = core.lastResult();
                 reply(sender, last == null
-                        ? "No backup has run yet."
-                        : "Last backup: " + describe(last));
+                        ? m().t("command.no-backup-yet")
+                        : m().t("command.last-backup", "result", describe(last, m())));
             }
             case "reload" -> {
                 try {
                     plugin.reloadCore();
-                    reply(sender, "McGit reloaded.");
+                    reply(sender, m().t("command.reloaded"));
                 } catch (Exception e) {
-                    reply(sender, "§cReload failed: " + e.getMessage());
+                    reply(sender, m().t("command.reload-failed", "error",
+                            e.getMessage() != null ? e.getMessage() : "unknown"));
                 }
             }
             default -> usage(sender);
@@ -101,77 +110,95 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     }
 
     private void usage(CommandSender sender) {
-        sender.sendMessage(plugin.prefix() + "§7Usage: §f/mcgit <backup|status|log|last|diff|reload>");
+        tell(sender, m().t("command.usage"));
+    }
+
+    /** Sends a message immediately (caller already on main thread). */
+    private void tell(CommandSender sender, String message) {
+        sender.sendMessage(color(plugin.prefix() + message));
     }
 
     private void reply(CommandSender sender, String message) {
         // Git callbacks run on the mcgit-git thread; Bukkit API needs main.
-        Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(plugin.prefix() + message));
+        Bukkit.getScheduler().runTask(plugin,
+                () -> sender.sendMessage(color(plugin.prefix() + message)));
     }
 
-    private static String describe(BackupResult r) {
-        String id = r.commitId() != null ? " §8(" + r.commitId().substring(0, 7) + ")" : "";
+    /** Translates legacy {@code &} color codes to § (prefix already uses §). */
+    private static String color(String s) {
+        return ChatColor.translateAlternateColorCodes('&', s);
+    }
+
+    private static String describe(BackupResult r, Messages m) {
+        String commit = r.commitId() != null
+                ? " &8(" + r.commitId().substring(0, Math.min(7, r.commitId().length())) + ")"
+                : "";
         return switch (r.status()) {
-            case SUCCESS -> "§aBackup complete" + id + (r.pushed() ? " §7— pushed" : " §7— committed locally");
-            case NOTHING_TO_COMMIT -> "§7Nothing to commit.";
-            case PUSH_REJECTED -> "§eCommitted locally, but push rejected: §f" + safe(r.detail());
-            case ALREADY_RUNNING -> "§eA backup is already running.";
-            case SHUTTING_DOWN -> "§cMcGit is shutting down.";
-            case FAILED -> "§cBackup failed: §f" + safe(r.detail());
+            case SUCCESS -> m.t("result.success", "commit", commit,
+                    "state", r.pushed() ? m.t("result.state-pushed") : m.t("result.state-local"));
+            case NOTHING_TO_COMMIT -> m.t("result.nothing");
+            case PUSH_REJECTED -> m.t("result.push-rejected", "detail", safe(r.detail()));
+            case ALREADY_RUNNING -> m.t("result.already-running");
+            case SHUTTING_DOWN -> m.t("result.shutting-down");
+            case FAILED -> m.t("result.failed", "detail", safe(r.detail()));
         };
     }
 
-    private static String describe(RepoInfo info) {
+    private static String describe(RepoInfo info, Messages m) {
         if (!info.gitInitialized()) {
-            return "§7No git repository yet — run §f/mcgit backup §7to initialize.";
+            return m.t("status.no-repo");
         }
-        StringBuilder sb = new StringBuilder("§7Branch: §f").append(info.branch() == null ? "(none)" : info.branch());
+        StringBuilder sb = new StringBuilder(m.t("status.branch",
+                "branch", info.branch() == null ? "(none)" : info.branch()));
         if (info.headCommitId() != null) {
-            sb.append("\n§7HEAD: §f").append(info.headCommitId(), 0, Math.min(7, info.headCommitId().length()))
-                    .append(" §8").append(info.headCommitMessage());
+            sb.append('\n').append(m.t("status.head",
+                    "commit", info.headCommitId().substring(0, Math.min(7, info.headCommitId().length())),
+                    "message", info.headCommitMessage()));
         }
-        sb.append("\n§7Worktree: ").append(info.hasUncommittedChanges() ? "§euncommitted changes" : "§aclean");
-        sb.append("\n§7Remote: ").append(info.remoteConfigured() ? "§aconfigured" : "§enot configured");
+        sb.append('\n').append(m.t("status.worktree", "state",
+                info.hasUncommittedChanges() ? m.t("status.worktree-dirty") : m.t("status.worktree-clean")));
+        sb.append('\n').append(m.t("status.remote", "state",
+                info.remoteConfigured() ? m.t("status.remote-yes") : m.t("status.remote-no")));
         return sb.toString();
     }
 
-    private static String describeLog(List<CommitInfo> commits) {
+    private static String describeLog(List<CommitInfo> commits, Messages m) {
         if (commits.isEmpty()) {
-            return "§7No commits yet.";
+            return m.t("log.empty");
         }
-        StringBuilder sb = new StringBuilder("§7Recent commits:\n");
+        StringBuilder sb = new StringBuilder(m.t("log.header") + "\n");
         for (CommitInfo c : commits) {
-            sb.append("§f").append(c.shortId())
-                    .append(" §8").append(c.message().lines().findFirst().orElse(""))
-                    .append('\n');
+            sb.append(m.t("log.line", "id", c.shortId(),
+                    "message", c.message().lines().findFirst().orElse(""))).append('\n');
         }
         return sb.toString().stripTrailing();
     }
 
-    private static String describeDiff(List<GitService.FileDiff> diffs) {
+    private static String describeDiff(List<GitService.FileDiff> diffs, Messages m) {
         if (diffs.isEmpty()) {
-            return "§7No uncommitted changes — worktree is clean.";
+            return m.t("diff.empty");
         }
-        StringBuilder sb = new StringBuilder("§7Uncommitted changes (§f")
-                .append(diffs.size()).append("§7):\n");
+        StringBuilder sb = new StringBuilder(m.t("diff.header",
+                "count", String.valueOf(diffs.size())) + "\n");
         for (GitService.FileDiff d : diffs) {
             String marker = switch (d.kind()) {
-                case ADDED -> "§a+";
-                case DELETED -> "§c-";
-                case UNTRACKED -> "§e?";
-                case MODIFIED -> "§e~";
+                case ADDED -> "&a+";
+                case DELETED -> "&c-";
+                case UNTRACKED -> "&e?";
+                case MODIFIED -> "&e~";
             };
-            sb.append(marker).append(" §f").append(d.path());
+            sb.append(marker).append(" &f").append(d.path());
             if (d.binary()) {
-                sb.append(" §8(binary)");
+                sb.append(m.t("diff.suffix-binary"));
             } else if (d.addedLines() < 0) {
-                sb.append(" §8(too large to diff)");
+                sb.append(m.t("diff.suffix-large"));
             } else {
-                sb.append(" §7(+").append(d.addedLines())
-                        .append(" -").append(d.removedLines()).append(')');
+                sb.append(m.t("diff.suffix-count",
+                        "added", String.valueOf(d.addedLines()),
+                        "removed", String.valueOf(d.removedLines())));
             }
             if (d.kind() == GitService.ChangeKind.UNTRACKED) {
-                sb.append(" §8untracked");
+                sb.append(m.t("diff.suffix-untracked"));
             }
             sb.append('\n');
         }

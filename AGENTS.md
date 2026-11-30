@@ -131,3 +131,18 @@ response with ready-to-paste SpigotMC texts:
   committed blobs are scrubbed in STRICT mode without touching the worktree.
 - Worlds (`world*/`) and plugin jars are gitignored by default; toggles live in
   `mcgit.yml` (`ignore.track-worlds`, `ignore.track-plugin-jars`).
+
+## M7 additions (v0.2.13)
+
+- Localization (core): `LanguageManager` + `Messages` in `core`; bundled
+  `core/src/main/resources/languages/{en_us,ru_ru}.yml` are extracted to the
+  plugin-data `languages/` dir on startup (never overwritten). `mcgit.yml` →
+  `language` selects the locale; custom `<locale>.yml` files allowed
+  (sanitize normalizes `-`→`_`, rejects traversal). Missing keys/files fall
+  back to `en_us`; strings use `&` codes (Bukkit/Bungee → §, Velocity →
+  Adventure `LegacyComponentSerializer`).
+- Every user-facing adapter message must go through `messages().t(key,
+  placeholders...)` — never hardcode English. Console/stack-trace output
+  stays English.
+- Velocity `@Plugin(version = "0.2.x")` literal must be bumped by hand each
+  release alongside `project.version` in root build.gradle.

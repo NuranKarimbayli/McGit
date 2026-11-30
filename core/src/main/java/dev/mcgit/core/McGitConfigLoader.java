@@ -55,6 +55,7 @@ public final class McGitConfigLoader {
         Map<String, Object> repo = section(root, "repo");
         b.repoUrl(str(repo, "url", ""));
         b.branch(str(repo, "branch", "servers/default"));
+        b.language(str(root, "language", "en_us"));
 
         Map<String, Object> git = section(root, "git");
         b.authorName(str(git, "author-name", "McGit"));
@@ -139,6 +140,11 @@ public final class McGitConfigLoader {
         String text = """
                 # McGit configuration — generated %s
                 # Documentation: each server pushes its own branch to a single repo.
+
+                # UI language — a file name inside languages/ without the .yml
+                # extension. Bundled: en_us, ru_ru. Add your own <locale>.yml
+                # there and set it here, then /mcgit reload.
+                language: "en_us"
 
                 repo:
                   # GitHub HTTPS remote, e.g. https://github.com/you/mcgit-backups.git

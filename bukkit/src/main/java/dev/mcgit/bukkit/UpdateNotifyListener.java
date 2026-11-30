@@ -3,6 +3,7 @@ package dev.mcgit.bukkit;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.UpdateChecker;
+import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -30,8 +31,11 @@ final class UpdateNotifyListener implements Listener {
         Player player = event.getPlayer();
         if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                 || player.hasPermission(McGitPermissions.ADMIN)) {
-            player.sendMessage(plugin.prefix() + "§e"
-                    + checker.latest().describe(plugin.version()));
+            player.sendMessage(ChatColor.translateAlternateColorCodes('&',
+                    plugin.prefix() + plugin.messages().t("update.available",
+                            "latest", checker.latest().tag(),
+                            "current", plugin.version(),
+                            "url", checker.latest().url())));
         }
     }
 }
