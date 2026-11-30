@@ -15,6 +15,13 @@ repositories {
     maven { url 'https://libraries.minecraft.net/' }
 }
 
+// plugin.yml gets the project version injected (single source of truth).
+processResources {
+    filesMatching('plugin.yml') {
+        expand 'version': project.version
+    }
+}
+
 shadowJar {
     archiveBaseName = 'McGit-Bungee'
     archiveClassifier = ''

@@ -299,6 +299,33 @@ public final class McGitCore implements Closeable {
         }
     }
 
+    /**
+     * Async dry-run diff preview for {@code /mcgit diff}; safe from any thread.
+     * Returns an empty list when no repo exists yet or the core isn't started.
+     */
+    public CompletableFuture<java.util.List<GitService.FileDiff>> diff() {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(java.util.List.of());
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return java.util.List.<GitService.FileDiff>of();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.diffPreview(scrubber);
+                } catch (Exception e) {
+                    logger.warn("Diff preview failed: " + e.getMessage());
+                    return java.util.List.<GitService.FileDiff>of();
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(java.util.List.of());
+        }
+    }
+
     private BackupResult doBackup() {
         McGitConfig cfg = config;
         try {

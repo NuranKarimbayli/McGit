@@ -1,7 +1,7 @@
 {
   "id": "mcgit",
   "name": "McGit",
-  "version": "0.1.0",
+  "version": "${version}",
   "description": "Git-backed backup of proxy configuration, committed to a single repository with one branch per server.",
   "url": "https://github.com/",
   "authors": [

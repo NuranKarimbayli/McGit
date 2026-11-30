@@ -67,6 +67,17 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
 - `GitService.commitAll` has an overload taking a `Consumer<BackupPhase>`
   that emits COMMITTING right before `git.commit()`.
 
+## M7 additions (v0.2.8)
+
+- `/mcgit diff` on all adapters → `McGitCore.diff()` →
+  `GitService.diffPreview(scrubber)`: read-only dry-run (status + HEAD-blob
+  vs scrubbed-worktree line counts via JGit `HistogramDiff`/`RawText`).
+  Redaction-only changes are omitted; binary/>2MB files get `addedLines=-1`.
+- Versioning: root `allprojects.version` is the single source — jar names
+  (`McGit-<Module>-<version>.jar`) and `plugin.yml`/`velocity-plugin.json`
+  (via `processResources` `expand`) derive from it. `@Plugin` annotation
+  `version` is a compile-time literal — bump it by hand each release.
+
 ## Key invariants
 
 - All JGit I/O runs on McGit's single daemon thread (`mcgit-git`); adapters

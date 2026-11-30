@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon.png" alt="McGit" width="128">
+  <img src="icon.png" alt="McGit" width="128" height="128">
 </p>
 
 <h1 align="center">McGit</h1>
@@ -19,7 +19,7 @@
 </p>
 
 - **Platforms:** Spigot/Paper, Velocity, BungeeCord/Waterfall
-- **Git engine:** [JGit](https://www.eclipse.org/jgit/) (pure Java — no `git` binary needed on the host)
+- **Git engine:** [JGit](https://www.eclipse.org/) (pure Java — no `git` binary needed on the host)
 - **Secrets:** configurable redaction of passwords/tokens/keys in committed blobs
 
 ## Build
@@ -107,9 +107,19 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit status` | `mcgit.use` | Branch, HEAD, worktree state, remote |
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
+| `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
 | `/mcgit reload` | `mcgit.admin` | Reload `mcgit.yml`, `bossbar.yml` and reschedule |
 
 Backends save all worlds before committing; proxies skip that step entirely.
+
+### Dry-run diff
+
+`/mcgit diff` shows what the next backup **would** commit — added, modified,
+deleted, and untracked files (respecting `.gitignore`) with `+`/`-` line
+counts — without staging, committing, or touching the repository. Content is
+compared after secret scrubbing, so files whose only difference is redaction
+are correctly reported as clean, and binary or very large files are
+summarized instead of diffed.
 
 ### Shutdown backup
 

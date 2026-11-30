@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -445,5 +446,112 @@ class GitServiceTest {
             RevCommit tip = repo.parseCommit(repo.resolve("refs/heads/servers/shared"));
             assertEquals(2, tip.getParentCount(), "expected a merge commit on the remote tip");
         }
+    }
+
+    /**
+     * {@code /mcgit diff}: reports modified/deleted/untracked files with
+     * +/- line counts, and must not create commits or touch HEAD.
+     */
+    @Test
+    void diffPreviewReportsChangesWithoutTouchingGit() throws Exception {
+        Files.writeString(workDir.resolve("config.yml"), "a: 1\nb: 2\nc: 3\n");
+        Files.writeString(workDir.resolve("old.yml"), "gone: true\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("baseline", "A", "a@a", scrubber).outcome());
+        ObjectId headBefore;
+        try (Git check = Git.open(workDir.toFile())) {
+            headBefore = check.getRepository().resolve("HEAD");
+        }
+
+        // Mutate: modify (1 line swapped, 1 added), delete, add untracked.
+        Files.writeString(workDir.resolve("config.yml"), "a: 1\nb: 99\nc: 3\nd: 4\n");
+        Files.delete(workDir.resolve("old.yml"));
+        Files.writeString(workDir.resolve("new.yml"), "fresh: true\n");
+
+        List<GitService.FileDiff> diffs = git.diffPreview(scrubber);
+        assertEquals(3, diffs.size(), () -> "expected 3 diffs, got " + diffs);
+
+        GitService.FileDiff modified = diffs.stream()
+                .filter(d -> d.path().equals("config.yml")).findFirst().orElseThrow();
+        assertEquals(GitService.ChangeKind.MODIFIED, modified.kind());
+        assertEquals(2, modified.addedLines());
+        assertEquals(1, modified.removedLines());
+        assertFalse(modified.binary());
+
+        GitService.FileDiff deleted = diffs.stream()
+                .filter(d -> d.path().equals("old.yml")).findFirst().orElseThrow();
+        assertEquals(GitService.ChangeKind.DELETED, deleted.kind());
+        assertEquals(0, deleted.addedLines());
+        assertEquals(1, deleted.removedLines());
+
+        GitService.FileDiff untracked = diffs.stream()
+                .filter(d -> d.path().equals("new.yml")).findFirst().orElseThrow();
+        assertEquals(GitService.ChangeKind.UNTRACKED, untracked.kind());
+        assertEquals(1, untracked.addedLines());
+        assertEquals(0, untracked.removedLines());
+
+        // Zero side-effects: HEAD and commit count unchanged.
+        try (Git check = Git.open(workDir.toFile())) {
+            assertEquals(headBefore, check.getRepository().resolve("HEAD"),
+                    "diff must not move HEAD");
+        }
+        assertEquals(1, git.recentCommits(50).size(), "diff must not create commits");
+        git.close();
+    }
+
+    /**
+     * Diff content is computed on scrubbed bytes: a worktree change that only
+     * alters a secret value scrubs to the committed blob, so the file must
+     * NOT appear in the preview (matching what backup would commit).
+     */
+    @Test
+    void diffPreviewSkipsRedactionOnlyChanges() throws Exception {
+        Files.writeString(workDir.resolve("secrets.yml"),
+                "password: hunter2\nuser: bob\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("baseline", "A", "a@a", scrubber).outcome());
+
+        // Worktree secret value changes — but the scrubbed form is identical
+        // to what was committed, so there is genuinely nothing to back up.
+        Files.writeString(workDir.resolve("secrets.yml"),
+                "password: hunter3\nuser: bob\n");
+
+        assertTrue(git.diffPreview(scrubber).isEmpty(),
+                "redaction-only change must not appear in diff");
+        git.close();
+    }
+
+    /** Binary files are flagged, not line-diffed. */
+    @Test
+    void diffPreviewFlagsBinaryFiles() throws Exception {
+        Files.writeString(workDir.resolve("config.yml"), "a: 1\n");
+        Files.write(workDir.resolve("data.bin"),
+                new byte[]{0x00, 0x01, 0x02, 0x00, 0x03});
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        git.commitAll("baseline", "A", "a@a", scrubber);
+
+        Files.write(workDir.resolve("data.bin"),
+                new byte[]{0x00, 0x01, 0x09, 0x00, 0x03, 0x07});
+
+        List<GitService.FileDiff> diffs = git.diffPreview(scrubber);
+        GitService.FileDiff bin = diffs.stream()
+                .filter(d -> d.path().equals("data.bin")).findFirst().orElseThrow();
+        assertTrue(bin.binary(), "NUL-containing file must be flagged binary");
+        assertEquals(-1, bin.addedLines());
+        git.close();
     }
 }

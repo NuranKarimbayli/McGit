@@ -6,6 +6,13 @@ repositories {
     maven { url 'https://repo.papermc.io/repository/maven-public/' }
 }
 
+// plugin.yml gets the project version injected (single source of truth).
+processResources {
+    filesMatching('plugin.yml') {
+        expand 'version': project.version
+    }
+}
+
 dependencies {
     implementation project(':core')
 

@@ -4,6 +4,7 @@ import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
+import dev.mcgit.core.GitService;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.RepoInfo;
 import org.jetbrains.annotations.NotNull;
@@ -24,7 +25,7 @@ import static dev.mcgit.velocity.McGitVelocityPlugin.PREFIX;
 final class McGitVelocityCommand implements SimpleCommand {
 
     private static final List<String> SUBCOMMANDS =
-            List.of("backup", "status", "log", "last", "reload", "help");
+            List.of("backup", "status", "log", "last", "diff", "reload", "help");
 
     private final McGitVelocityPlugin plugin;
 
@@ -51,6 +52,8 @@ final class McGitVelocityCommand implements SimpleCommand {
             }
             case "status" -> core.status().thenAccept(info ->
                     source.sendRichMessage(PREFIX + describe(info)));
+            case "diff" -> core.diff().thenAccept(diffs ->
+                    source.sendRichMessage(PREFIX + describeDiff(diffs)));
             case "log" -> {
                 int count = 10;
                 if (args.length > 1) {
@@ -84,7 +87,7 @@ final class McGitVelocityCommand implements SimpleCommand {
                 }
             }
             default -> source.sendRichMessage(
-                    PREFIX + "Usage: <white>/mcgit <backup|status|log|last|reload>");
+                    PREFIX + "Usage: <white>/mcgit <backup|status|log|last|diff|reload>");
         }
     }
 
@@ -143,6 +146,36 @@ final class McGitVelocityCommand implements SimpleCommand {
             sb.append("<white>").append(c.shortId())
                     .append(" <dark_gray>").append(esc(c.message().lines().findFirst().orElse("")))
                     .append('\n');
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    private static String describeDiff(List<GitService.FileDiff> diffs) {
+        if (diffs.isEmpty()) {
+            return "<gray>No uncommitted changes — worktree is clean.";
+        }
+        StringBuilder sb = new StringBuilder("<gray>Uncommitted changes (<white>")
+                .append(diffs.size()).append("<gray>):\n");
+        for (GitService.FileDiff d : diffs) {
+            String marker = switch (d.kind()) {
+                case ADDED -> "<green>+";
+                case DELETED -> "<red>-";
+                case UNTRACKED -> "<yellow>?";
+                case MODIFIED -> "<yellow>~";
+            };
+            sb.append(marker).append(" <white>").append(esc(d.path()));
+            if (d.binary()) {
+                sb.append(" <dark_gray>(binary)");
+            } else if (d.addedLines() < 0) {
+                sb.append(" <dark_gray>(too large to diff)");
+            } else {
+                sb.append(" <gray>(+").append(d.addedLines())
+                        .append(" -").append(d.removedLines()).append(')');
+            }
+            if (d.kind() == GitService.ChangeKind.UNTRACKED) {
+                sb.append(" <dark_gray>untracked");
+            }
+            sb.append('\n');
         }
         return sb.toString().stripTrailing();
     }

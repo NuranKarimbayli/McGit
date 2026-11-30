@@ -23,7 +23,14 @@ import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.dircache.DirCache;
 import org.eclipse.jgit.dircache.DirCacheEditor;
 import org.eclipse.jgit.dircache.DirCacheEntry;
+import org.eclipse.jgit.diff.Edit;
+import org.eclipse.jgit.diff.EditList;
+import org.eclipse.jgit.diff.HistogramDiff;
+import org.eclipse.jgit.diff.RawText;
+import org.eclipse.jgit.diff.RawTextComparator;
 import org.eclipse.jgit.ignore.IgnoreNode;
+import org.eclipse.jgit.lib.ObjectLoader;
+import org.eclipse.jgit.treewalk.TreeWalk;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -31,8 +38,12 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -570,6 +581,117 @@ public final class GitService implements Closeable {
                 Files.deleteIfExists(gitDir.resolve(name));
             } catch (IOException ignored) {
             }
+        }
+    }
+
+    /** Change classification for {@link #diffPreview(SecretsScrubber)}. */
+    public enum ChangeKind {
+        /** New file staged in the index (rare — McGit never stages manually). */
+        ADDED,
+        /** Tracked file whose worktree content differs from HEAD. */
+        MODIFIED,
+        /** Tracked file deleted from the worktree. */
+        DELETED,
+        /** File not in the index/HEAD and not covered by .gitignore. */
+        UNTRACKED
+    }
+
+    /**
+     * One file's dry-run diff summary. {@code addedLines}/{@code removedLines}
+     * are -1 when the file is too large to diff cheaply or is binary-adjacent;
+     * check {@link #binary()} for the binary flag.
+     */
+    public record FileDiff(String path, ChangeKind kind,
+                           int addedLines, int removedLines, boolean binary) {
+    }
+
+    /** Files larger than this are summarized without line counts. */
+    private static final int DIFF_MAX_BYTES = 2_000_000;
+
+    /**
+     * Dry-run preview of uncommitted changes, for {@code /mcgit diff}.
+     *
+     * <p>Read-only: uses {@code git status} + blob/worktree reads — never
+     * stages, writes the index, or creates commits. Line counts are computed
+     * on <em>secret-scrubbed</em> content (what a backup would actually
+     * commit), and files whose only difference is redaction are omitted, so
+     * the preview matches what {@code /mcgit backup} would do.
+     */
+    public List<FileDiff> diffPreview(SecretsScrubber scrubber) throws Exception {
+        Repository repo = git.getRepository();
+        Status st = git.status().call();
+        ObjectId headTree = repo.resolve(Constants.HEAD + "^{tree}");
+
+        Map<String, ChangeKind> paths = new LinkedHashMap<>();
+        for (String p : st.getAdded()) {
+            paths.put(p, ChangeKind.ADDED);
+        }
+        for (String p : st.getChanged()) {
+            paths.putIfAbsent(p, ChangeKind.MODIFIED);
+        }
+        for (String p : st.getModified()) {
+            paths.putIfAbsent(p, ChangeKind.MODIFIED);
+        }
+        for (String p : st.getRemoved()) {
+            paths.putIfAbsent(p, ChangeKind.DELETED);
+        }
+        for (String p : st.getMissing()) {
+            paths.putIfAbsent(p, ChangeKind.DELETED);
+        }
+        for (String p : st.getUntracked()) {
+            paths.putIfAbsent(p, ChangeKind.UNTRACKED);
+        }
+
+        List<FileDiff> diffs = new ArrayList<>();
+        for (Map.Entry<String, ChangeKind> e : paths.entrySet()) {
+            String path = e.getKey();
+            ChangeKind kind = e.getValue();
+
+            byte[] oldBytes = headBlob(repo, headTree, path);
+            Path file = workDir.resolve(path);
+            byte[] newBytes = Files.isRegularFile(file) ? readWithRetry(file) : new byte[0];
+            if (scrubber != null && scrubber.appliesTo(path)) {
+                newBytes = scrubber.scrub(path, newBytes);
+            }
+            // Redaction-only difference → backup would see nothing to commit.
+            if (Arrays.equals(oldBytes, newBytes)) {
+                continue;
+            }
+
+            boolean binary = RawText.isBinary(newBytes)
+                    || (newBytes.length == 0 && RawText.isBinary(oldBytes));
+            int added = -1;
+            int removed = -1;
+            if (!binary && oldBytes.length <= DIFF_MAX_BYTES
+                    && newBytes.length <= DIFF_MAX_BYTES) {
+                EditList edits = new HistogramDiff().diff(
+                        RawTextComparator.DEFAULT, new RawText(oldBytes),
+                        new RawText(newBytes));
+                added = 0;
+                removed = 0;
+                for (Edit edit : edits) {
+                    removed += edit.getLengthA();
+                    added += edit.getLengthB();
+                }
+            }
+            diffs.add(new FileDiff(path, kind, added, removed, binary));
+        }
+        diffs.sort(Comparator.comparing(FileDiff::path));
+        return diffs;
+    }
+
+    /** Bytes of {@code path} in the HEAD tree, or empty when absent/unborn. */
+    private static byte[] headBlob(Repository repo, ObjectId headTree, String path)
+            throws IOException {
+        if (headTree == null) {
+            return new byte[0];
+        }
+        try (TreeWalk walk = TreeWalk.forPath(repo, path, headTree)) {
+            if (walk == null) {
+                return new byte[0];
+            }
+            ObjectLoader loader = repo.open(walk.getObjectId(0));
+            return loader.getCachedBytes();
         }
     }
 

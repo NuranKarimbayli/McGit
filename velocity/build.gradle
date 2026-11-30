@@ -16,6 +16,13 @@ repositories {
     maven { url 'https://repo.papermc.io/repository/maven-releases/' }
 }
 
+// velocity-plugin.json gets the project version injected.
+processResources {
+    filesMatching('velocity-plugin.json') {
+        expand 'version': project.version
+    }
+}
+
 shadowJar {
     archiveBaseName = 'McGit-Velocity'
     archiveClassifier = ''

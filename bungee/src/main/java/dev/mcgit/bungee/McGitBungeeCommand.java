@@ -2,6 +2,7 @@ package dev.mcgit.bungee;
 
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
+import dev.mcgit.core.GitService;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.RepoInfo;
 import net.md_5.bungee.api.CommandSender;
@@ -43,6 +44,7 @@ final class McGitBungeeCommand extends Command {
                 future.thenAccept(result -> reply(sender, describe(result)));
             }
             case "status" -> core.status().thenAccept(info -> reply(sender, describe(info)));
+            case "diff" -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs)));
             case "log" -> {
                 int count = 10;
                 if (args.length > 1) {
@@ -75,7 +77,7 @@ final class McGitBungeeCommand extends Command {
                 }
             }
             default -> msg(sender,
-                    plugin.prefix() + "§7Usage: §f/mcgit <backup|status|log|last|reload>");
+                    plugin.prefix() + "§7Usage: §f/mcgit <backup|status|log|last|diff|reload>");
         }
     }
 
@@ -135,6 +137,36 @@ final class McGitBungeeCommand extends Command {
             sb.append("§f").append(c.shortId())
                     .append(" §8").append(c.message().lines().findFirst().orElse(""))
                     .append('\n');
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    private static String describeDiff(java.util.List<GitService.FileDiff> diffs) {
+        if (diffs.isEmpty()) {
+            return "§7No uncommitted changes — worktree is clean.";
+        }
+        StringBuilder sb = new StringBuilder("§7Uncommitted changes (§f")
+                .append(diffs.size()).append("§7):\n");
+        for (GitService.FileDiff d : diffs) {
+            String marker = switch (d.kind()) {
+                case ADDED -> "§a+";
+                case DELETED -> "§c-";
+                case UNTRACKED -> "§e?";
+                case MODIFIED -> "§e~";
+            };
+            sb.append(marker).append(" §f").append(d.path());
+            if (d.binary()) {
+                sb.append(" §8(binary)");
+            } else if (d.addedLines() < 0) {
+                sb.append(" §8(too large to diff)");
+            } else {
+                sb.append(" §7(+").append(d.addedLines())
+                        .append(" -").append(d.removedLines()).append(')');
+            }
+            if (d.kind() == GitService.ChangeKind.UNTRACKED) {
+                sb.append(" §8untracked");
+            }
+            sb.append('\n');
         }
         return sb.toString().stripTrailing();
     }
