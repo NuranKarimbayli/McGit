@@ -25,7 +25,15 @@ shadowJar {
     relocate 'com.googlecode.javaewah', 'dev.mcgit.libs.javaewah'
     relocate 'org.apache.hc', 'dev.mcgit.libs.http'
     relocate 'org.apache.commons.codec', 'dev.mcgit.libs.commonscodec'
-    relocate 'org.slf4j', 'dev.mcgit.libs.slf4j'
+    // org.slf4j is intentionally NOT relocated and NOT bundled: Velocity
+    // injects org.slf4j.Logger via Guice — a relocated Logger type would never
+    // match the binding ("No implementation for Logger was bound"). Velocity
+    // provides slf4j-api at runtime, so JGit's logs also reach the console.
+
+    // Drop slf4j-nop (a core dependency) from the shadow jar — Velocity's own
+    // slf4j binding is the provider.
+    exclude 'org/slf4j/**'
+    exclude 'META-INF/services/org.slf4j.spi.SLF4JServiceProvider'
 
     mergeServiceFiles()
 }
