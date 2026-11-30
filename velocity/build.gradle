@@ -18,6 +18,9 @@ repositories {
 
 // velocity-plugin.json gets the project version injected.
 processResources {
+    // Re-expand when the release version changes — up-to-date checks don't
+    // track project.version otherwise, leaving stale descriptors in jars.
+    inputs.property 'projectVersion', project.version
     filesMatching('velocity-plugin.json') {
         expand 'version': project.version
     }

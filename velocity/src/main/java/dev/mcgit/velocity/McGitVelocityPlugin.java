@@ -38,7 +38,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.13",
+        version = "0.2.14",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -257,8 +257,8 @@ public final class McGitVelocityPlugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        logger.info(messages.t("update.console",
-                "latest", info.tag(), "current", version(), "url", info.url()));
+        logger.warn("\u00a7e" + messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url()) + "\u00a7r");
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }

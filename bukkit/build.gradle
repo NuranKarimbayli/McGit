@@ -8,6 +8,9 @@ repositories {
 
 // plugin.yml gets the project version injected (single source of truth).
 processResources {
+    // Re-expand when the release version changes — up-to-date checks don't
+    // track project.version otherwise, leaving stale descriptors in jars.
+    inputs.property 'projectVersion', project.version
     filesMatching('plugin.yml') {
         expand 'version': project.version
     }

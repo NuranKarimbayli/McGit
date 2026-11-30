@@ -246,8 +246,9 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        getLogger().info(messages.t("update.console",
-                "latest", info.tag(), "current", version(), "url", info.url()));
+        // WARN level + §e so the reminder stands out in the console (yellow).
+        getLogger().warning("§e" + messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url()) + "§r");
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }
