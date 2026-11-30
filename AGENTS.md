@@ -94,6 +94,16 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
   (via `processResources` `expand`) derive from it. `@Plugin` annotation
   `version` is a compile-time literal — bump it by hand each release.
 
+## Release checklist
+
+Every release (version bump + tag + GitHub release) MUST end the final
+response with ready-to-paste SpigotMC texts:
+
+- **SpigotMC Update Title** — e.g. `[v0.2.10] Fix Discord webhook HTTP 400`
+- **SpigotMC Update Message (BBCode)** — `[size=5][b]What's new in vX.Y.Z[/b][/size]`
+  header, `[list]` of changes, `[i]Update:[/i]` instructions, `[i]Note:[/i]`
+  caveats. Use `[code]`, `[b]`, `[i]` BBCode tags.
+
 ## Key invariants
 
 - All JGit I/O runs on McGit's single daemon thread (`mcgit-git`); adapters
