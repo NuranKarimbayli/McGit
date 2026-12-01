@@ -39,7 +39,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.19",
+        version = "0.2.20",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )

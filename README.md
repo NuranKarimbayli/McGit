@@ -5,47 +5,63 @@
 <h1 align="center">McGit</h1>
 
 <p align="center">
-  Git-backed backup for Minecraft servers. Each server commits its
-  <strong>configuration, scripts, and plugin data files</strong> — never worlds —
-  to a single Git repository, one branch per server
-  (<code>servers/lobby</code>, <code>servers/survival</code>, …).
+  <a href="https://github.com/NuranKarimbayli/McGit/releases/latest"><img src="https://img.shields.io/github/v/release/NuranKarimbayli/McGit?style=flat-square&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/java-17%2B-orange?style=flat-square" alt="Java 17+">
+  <img src="https://img.shields.io/badge/minecraft-1.20%2B-cyan?style=flat-square" alt="Minecraft 1.20+">
+  <a href="https://github.com/NuranKarimbayli/McGit/actions/workflows/build.yml"><img src="https://github.com/NuranKarimbayli/McGit/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status"></a>
 </p>
 
 <p align="center">
-  <a href="#build">Build</a> ·
-  <a href="#first-run-setup">Setup</a> ·
-  <a href="#smoke-test-checklist-5-min">Smoke test</a> ·
-  <a href="#commands">Commands</a>
+  Git-backed backups for Minecraft servers. McGit commits your server's
+  <strong>configuration, scripts, and plugin data files</strong> — never worlds —
+  to a single Git repository, one branch per server
+  (<code>servers/lobby</code>, <code>servers/survival</code>, …).
+  Pure Java via <a href="https://www.eclipse.org/jgit/">JGit</a> — no
+  <code>git</code> binary required on the host.
 </p>
 
-- **Platforms:** Spigot/Paper, Velocity, BungeeCord/Waterfall
-- **Git engine:** [JGit](https://www.eclipse.org/) (pure Java — no `git` binary needed on the host)
-- **Secrets:** configurable redaction of passwords/tokens/keys in committed blobs
+<p align="center">
+  <a href="#key-features">Features</a> ·
+  <a href="#platform--version-compatibility">Compatibility</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#configuration--safety">Configuration</a> ·
+  <a href="#languages--localization">Languages</a>
+</p>
 
-## Build
+## Key features
 
-Requires JDK 21+ (bytecode targets Java 17).
+- **Git-native snapshots** — every backup is a real commit you can diff, tag, branch, and restore with plain git tooling.
+- **Secrets-safe by default** — `secrets.mode: strict` rewrites passwords, tokens, and keys to `********` in committed blobs only; files on disk keep real values.
+- **Grouped commands** — `/mcgit commit [-m "msg"]` for custom commit messages, `/mcgit tree tag|restore` for recovery points, and clean hierarchical tab-completion.
+- **Dry-run diff** — `/mcgit diff` previews exactly what the next backup would commit, with secret scrubbing applied.
+- **Non-destructive restore** — `/mcgit tree restore <ref>` extracts any tag/commit/branch into `backups/restore-<ts>/` without touching the live server.
+- **Configurable aliases** — `/git` and `/mg` work out of the box; fully customizable via `commands.aliases`.
+- **Localized UI** — English, Russian, and Turkish bundled; custom `<locale>.yml` files supported with automatic `en_us` fallback.
+- **Discord notifications** — templated embeds after every backup, fully async with 5 s timeouts.
+- **BossBar progress (Bukkit/Paper)** — live progress bar with per-phase titles and sounds during backups.
+- **Update notifications** — async GitHub Releases check notifies console and permitted players.
+- **Error sound (Bukkit/Paper)** — configurable sound when a player enters an invalid command.
 
-```bash
-./gradlew build
-```
+## Platform & version compatibility
 
-Outputs (in each module's `build/libs/`):
+| Platform | Artifact | Deploy to | Notes |
+|---|---|---|---|
+| Spigot / Paper / Purpur | `McGit-Bukkit-<version>.jar` | `plugins/` | World saving, BossBar, error sound |
+| Velocity | `McGit-Velocity-<version>.jar` | `plugins/` | **3.4/3.5 only** — Velocity 4.x needs Java 25, unsupported |
+| BungeeCord / Waterfall | `McGit-Bungee-<version>.jar` | `plugins/` | Proxy root is the repo root |
 
-| File | Deploy to |
-|---|---|
-| `McGit-Bukkit-0.1.0.jar` | `plugins/` on Spigot/Paper |
-| `McGit-Velocity-0.1.0.jar` | `plugins/` on Velocity **3.4/3.5** |
-| `McGit-Bungee-0.1.0.jar` | `plugins/` on BungeeCord/Waterfall |
+- **Minecraft:** 1.20+ (`api-version: '1.20'`)
+- **Java:** 17+ on the server JVM (1.20.5+/1.21 require Java 21 anyway)
+- **Git:** none — JGit is bundled; pushes authenticate via `MCGIT_GITHUB_TOKEN` or `token.local`
 
-> Velocity 4.x requires Java 25 and is **not** supported by the current adapter.
+## Quick start
 
-## First-run setup
-
-1. Drop the jar in and start the server. McGit creates
+1. **Drop the jar** into `plugins/` and start the server. McGit generates
    `plugins/McGit/mcgit.yml` (Bukkit/Bungee) or `plugins/mcgit/mcgit.yml`
-   (Velocity) — **or** on proxies, the proxy-root `plugins/<name>/` folder.
-2. Edit `mcgit.yml`:
+   (Velocity).
+2. **Edit `mcgit.yml`:**
 
    ```yaml
    repo:
@@ -59,45 +75,12 @@ Outputs (in each module's `build/libs/`):
      mode: strict                  # strict | raw
    ```
 
-3. Provide a GitHub token, either:
+3. **Provide a GitHub token**, either:
    - environment variable `MCGIT_GITHUB_TOKEN`, or
    - a file named `token.local` in the **server root** (gitignored, never committed).
+
    Use a fine-grained PAT scoped to the single repo with **Contents: Read and write**.
-
-4. Run `/mcgit backup` (console: `mcgit backup`).
-
-## What gets committed
-
-The git repo root is the **server root** (the folder containing `server.properties`
-/ `velocity.toml` / `config.yml`). Tracked by default:
-
-- `server.properties`, `bukkit.yml`, `spigot.yml`, `paper-*.yml`, `config/`, proxy configs
-- `plugins/<plugin>/` **data/config folders** — the stuff that makes a server *yours*
-
-Excluded by default (see the managed block in the generated `.gitignore`):
-
-- `world*/` — world data (huge, churn-heavy; use a real backup tool for worlds)
-- `plugins/**/*.jar` — plugin binaries
-- `logs/`, `cache/`, `crash-reports/`, `*.log`, `session.lock`
-- `token.local`, `config.local.yml`
-- `/*.jar` (server binaries), `libraries/`, `versions/`, `.paper/`,
-  `forwarding.secret` (Velocity)
-
-Toggles in `mcgit.yml` → `ignore.track-worlds`, `ignore.track-plugin-jars`,
-`ignore.extra-patterns`. Anything you add outside the `# >>> mcgit managed >>>`
-markers in `.gitignore` is preserved.
-
-## Secrets handling
-
-`secrets.mode: strict` (default) rewrites values of secret-looking keys
-(`password`, `token`, `api_key`, `webhook`, `credential`, …) to `********`
-**in the committed blobs only** — files on disk keep real values. Works on
-YAML, `.properties`, JSON, TOML, INI, etc. Extend detection with
-`secrets.extra-key-patterns`.
-
-`secrets.mode: raw` commits file contents verbatim — only for private repos
-you fully trust. The GitHub token is **never** written into the repo
-either way (env var / `token.local` + in-memory credentials only).
+4. **Run `/mcgit backup`** (console: `mcgit backup`).
 
 ## Commands
 
@@ -120,9 +103,8 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 | `/mcgit help` | `mcgit.use` | List all commands with descriptions |
 
 `tree tag` / `tree restore` also work as top-level `/mcgit tag` and
-`/mcgit restore` shorthands.
-
-Backends save all worlds before committing; proxies skip that step entirely.
+`/mcgit restore` shorthands. Backends save all worlds before committing;
+proxies skip that step entirely.
 
 ### Custom commit messages
 
@@ -151,9 +133,9 @@ commands:
 
 Alias names are lowercased and limited to `a-z 0-9 _ -` (max 16 chars);
 invalid entries are ignored. Aliases that collide with an existing command
-are skipped with a console warning.
+are skipped with a console warning. Aliases get identical tab-completion.
 
-### Help & invalid commands
+### Help, invalid commands & error sound
 
 `/mcgit help` (or bare `/mcgit`) prints a readable list of every subcommand
 with a one-line description — localized via `languages/`. An unknown
@@ -200,13 +182,13 @@ summarized instead of diffed.
 
 ### Tags & restore points
 
-`/mcgit tag <name>` creates a lightweight git tag on HEAD — a named
+`/mcgit tree tag <name>` creates a lightweight git tag on HEAD — a named
 recovery point to mark "the state before I did X". Tag names follow git
 ref rules (`pre-update`, `v1.2-bak`, `release/2026-01`, …); duplicates and
 invalid names are rejected with a clear message. Tags are local recovery
 points (not pushed by default).
 
-`/mcgit restore <ref>` accepts a tag, commit SHA, or branch and **extracts**
+`/mcgit tree restore <ref>` accepts a tag, commit SHA, or branch and **extracts**
 its full tree into `backups/restore-<timestamp>/` under the server root —
 the live server directory is never modified. Review the extracted files,
 then copy back what you need. `backups/` is gitignored so restore output is
@@ -222,15 +204,57 @@ commit. The wait is bounded (~12 s) so shutdown is never hung by a slow push;
 anything unfinished is picked up by stale-lock cleanup on next start. Set to
 `false` to disable.
 
-## Update notifications
+## Configuration & safety
+
+### What gets committed
+
+The git repo root is the **server root** (the folder containing `server.properties`
+/ `velocity.toml` / `config.yml`). Tracked by default:
+
+- `server.properties`, `bukkit.yml`, `spigot.yml`, `paper-*.yml`, `config/`, proxy configs
+- `plugins/<plugin>/` **data/config folders** — the stuff that makes a server *yours*
+
+Excluded by default (see the managed block in the generated `.gitignore`):
+
+- `world*/` — world data (huge, churn-heavy; use a real backup tool for worlds)
+- `plugins/**/*.jar` — plugin binaries
+- `logs/`, `cache/`, `crash-reports/`, `*.log`, `session.lock`
+- `token.local`, `config.local.yml`
+- `/*.jar` (server binaries), `libraries/`, `versions/`, `.paper/`,
+  `forwarding.secret` (Velocity), `backups/` (restore output)
+
+Toggles in `mcgit.yml` → `ignore.track-worlds`, `ignore.track-plugin-jars`,
+`ignore.extra-patterns`. Anything you add outside the `# >>> mcgit managed >>>`
+markers in `.gitignore` is preserved.
+
+### Secrets handling
+
+`secrets.mode: strict` (default) rewrites values of secret-looking keys
+(`password`, `token`, `api_key`, `webhook`, `credential`, …) to `********`
+**in the committed blobs only** — files on disk keep real values. Works on
+YAML, `.properties`, JSON, TOML, INI, etc. Extend detection with
+`secrets.extra-key-patterns`.
+
+`secrets.mode: raw` commits file contents verbatim — only for private repos
+you fully trust. The GitHub token is **never** written into the repo
+either way (env var / `token.local` + in-memory credentials only).
+
+### Push rejection recovery
+
+If a push is rejected non-fast-forward (e.g. two machines used the same
+branch), McGit automatically fetches, merges `origin/<branch>` into HEAD, and
+retries once. Merge conflicts are reported, not auto-resolved — resolve them
+in the server directory and re-run `/mcgit backup`.
+
+### Update notifications
 
 On startup (and every `update-check.check-interval-hours`, default 24) McGit
 queries the GitHub Releases API for a newer version — asynchronously, with
 short timeouts, and silently ignored when offline or rate-limited. When a
 newer release is found:
 
-- the console logs `There is a newer version of McGit available: vX.Y.Z
-  (you are running vA.B.C). Download: <release URL>`
+- the console logs a yellow warning: `There is a newer version of McGit
+  available: vX.Y.Z (you are running vA.B.C). Download: <release URL>`
 - permitted online players (`mcgit.update.notify` or `mcgit.admin`) get a
   chat message, and permitted players are told again when they join
 
@@ -243,6 +267,59 @@ update-check:
   notify-players: true       # announce to permitted online players
   notify-on-join: true       # tell permitted players on join
 ```
+
+### BossBar progress (Bukkit/Paper only)
+
+On the first backup McGit generates `plugins/McGit/bossbar.yml` — a live
+progress bar shown to players while worlds save, files stage/scrub, the
+commit is created, and the push runs. Velocity and BungeeCord have no BossBar
+API, so the file is simply ignored there.
+
+Highlights:
+
+- `enabled`, `audience` (`ops` | `all` | `permission` + `notify-permission`),
+  `hide-delay-seconds`, `animate` (smooth progress easing)
+- `stages.<phase>` — per-phase `title` (placeholders `{stage}` `{progress}`
+  `{branch}` `{commit}` `{elapsed}` `{duration}`, `&` color codes), `color`,
+  `style`
+- `sounds.<event>` — `on-start` / `on-push` / `on-success` / `on-error` with
+  Bukkit sound name, `volume`, `pitch`; invalid names are ignored
+
+All bar/sound work is marshalled onto the main thread; bars are removed on
+completion, `/mcgit reload`, and shutdown — they can never get stuck.
+`/mcgit reload` picks up `bossbar.yml` changes too.
+
+### Discord notifications (all platforms)
+
+McGit can post a Discord embed after every backup — success, failure, or
+"nothing to commit" — on Bukkit/Paper, Velocity, and BungeeCord alike. On
+first start it generates `plugins/McGit/discord.yml` (or
+`plugins/mcgit/discord.yml` on proxies) with `enabled: false`; to activate:
+
+1. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**,
+   copy the webhook URL.
+2. Paste it into `discord.yml` under `webhook-url` (or set
+   `webhook-url: "${MCGIT_DISCORD_WEBHOOK}"` and export that env var so the
+   URL never sits in a file), then set `enabled: true`.
+3. `/mcgit reload` or restart.
+
+Everything is customizable: `username`/`avatar-url` overrides, per-event
+toggles (`notify-on-success`, `notify-on-failure`, `notify-on-no-changes`,
+`notify-on-shutdown-backup`), an optional `failure-mention` role/user ping,
+and fully templated `success` / `failure` / `no-changes` embeds — `title`,
+`description`, `color` (`#RRGGBB`, `#RGB`, or decimal), `thumbnail-url`,
+`footer-text`/`footer-icon-url`, `timestamp`, and custom `fields`.
+
+Placeholders work in every text field: `{server}` `{platform}` `{branch}`
+`{commit}` `{short-commit}` `{files-changed}` `{insertions}` `{deletions}`
+`{pushed}` `{duration}` `{trigger}` (`manual`/`auto`/`shutdown`) `{error}`
+`{timestamp}`.
+
+Delivery is asynchronous on a dedicated thread with 5 s timeouts — a slow or
+down Discord can never stall a backup or shutdown, and webhook failures only
+log a warning (a successful git push is never marked failed). Rendered text
+passes through the secret scrubber, so `key: value` secrets can't leak into
+the channel. Blank or non-HTTPS webhook URLs are a silent no-op.
 
 ## Languages & localization
 
@@ -275,99 +352,30 @@ the data folder, copy `en_us.yml` as a template, translate the values, and set
   denials, and update notifications. Strings use legacy `&` color codes —
   Bukkit/Bungee translate them to `§`, Velocity renders them through Adventure.
 
-## BossBar progress (Bukkit/Paper only)
+## Build
 
-On the first backup McGit generates `plugins/McGit/bossbar.yml` — a live
-progress bar shown to players while worlds save, files stage/scrub, the
-commit is created, and the push runs. Velocity and BungeeCord have no BossBar
-API, so the file is simply ignored there.
+Requires JDK 21+ (bytecode targets Java 17).
 
-Highlights:
+```bash
+./gradlew build
+```
 
-- `enabled`, `audience` (`ops` | `all` | `permission` + `notify-permission`),
-  `hide-delay-seconds`, `animate` (smooth progress easing)
-- `stages.<phase>` — per-phase `title` (placeholders `{stage}` `{progress}`
-  `{branch}` `{commit}` `{elapsed}` `{duration}`, `&` color codes), `color`,
-  `style`
-- `sounds.<event>` — `on-start` / `on-push` / `on-success` / `on-error` with
-  Bukkit sound name, `volume`, `pitch`; invalid names are ignored
+Outputs (in each module's `build/libs/`):
 
-All bar/sound work is marshalled onto the main thread; bars are removed on
-completion, `/mcgit reload`, and shutdown — they can never get stuck.
-`/mcgit reload` picks up `bossbar.yml` changes too.
+| File | Deploy to |
+|---|---|
+| `McGit-Bukkit-<version>.jar` | `plugins/` on Spigot/Paper |
+| `McGit-Velocity-<version>.jar` | `plugins/` on Velocity **3.4/3.5** |
+| `McGit-Bungee-<version>.jar` | `plugins/` on BungeeCord/Waterfall |
 
-## Discord notifications (all platforms)
-
-McGit can post a Discord embed after every backup — success, failure, or
-"nothing to commit" — on Bukkit/Paper, Velocity, and BungeeCord alike. On
-first start it generates `plugins/McGit/discord.yml` (or
-`plugins/mcgit/discord.yml` on proxies) with `enabled: false`; to activate:
-
-1. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**,
-   copy the webhook URL.
-2. Paste it into `discord.yml` under `webhook-url` (or set
-   `webhook-url: "${MCGIT_DISCORD_WEBHOOK}"` and export that env var so the
-   URL never sits in a file), then set `enabled: true`.
-3. `/mcgit reload` or restart.
-
-Everything is customizable: `username`/`avatar-url` overrides, per-event
-toggles (`notify-on-success`, `notify-on-failure`, `notify-on-no-changes`,
-`notify-on-shutdown-backup`), an optional `failure-mention` role/user ping,
-and fully templated `success` / `failure` / `no-changes` embeds — `title`,
-`description`, `color` (`#RRGGBB`, `#RGB`, or decimal), `thumbnail-url`,
-`footer-text`/`footer-icon-url`, `timestamp`, and custom `fields`.
-
-Placeholders work in every text field: `{server}` `{platform}` `{branch}`
-`{commit}` `{short-commit}` `{files-changed}` `{insertions}` `{deletions}`
-`{pushed}` `{duration}` `{trigger}` (`manual`/`auto`/`shutdown`) `{error}`
-`{timestamp}`.
-
-Delivery is asynchronous on a dedicated thread with 5 s timeouts — a slow or
-down Discord can never stall a backup or shutdown, and webhook failures only
-log a warning (a successful git push is never marked failed). Rendered text
-passes through the secret scrubber, so `key: value` secrets can't leak into
-the channel. Blank or non-HTTPS webhook URLs are a silent no-op.
-
-## Push rejection recovery
-
-If a push is rejected non-fast-forward (e.g. two machines used the same
-branch), McGit automatically fetches, merges `origin/<branch>` into HEAD, and
-retries once. Merge conflicts are reported, not auto-resolved — resolve them
-in the server directory and re-run `/mcgit backup`.
-
-## Smoke Test Checklist (~5 min)
-
-Verifies the plugin end-to-end on a real server before production use.
-
-1. **Build & deploy** — `./gradlew :bukkit:build`, copy
-   `bukkit/build/libs/McGit-Bukkit-0.1.0.jar` into a test Paper/Spigot
-   server's `plugins/` folder, start it. Confirm `McGit enabled` in console
-   and that `plugins/McGit/mcgit.yml` was generated.
-2. **Create the GitHub repo** — new *private* repo, e.g. `mcgit-backups`.
-   Create a **fine-grained PAT**: Repository access → only that repo,
-   Permissions → **Contents: Read and write**. Copy the token.
-3. **Configure** — edit `plugins/McGit/mcgit.yml`:
-   `repo.url: "https://github.com/<you>/mcgit-backups.git"`,
-   `repo.branch: "servers/test"`. Put the PAT in `token.local` in the
-   **server root** (or set env `MCGIT_GITHUB_TOKEN`).
-4. **Backup** — run `mcgit backup` in console. Expect
-   `Backup complete — pushed`. Check the GitHub repo: branch
-   `servers/test` should contain `server.properties`, `bukkit.yml`,
-   `plugins/McGit/mcgit.yml`, `.gitignore` — and **no** `world/` files.
-5. **Verify commands** — `mcgit status` (branch/HEAD/remote),
-   `mcgit log` (commit listed), `mcgit backup` again →
-   `Nothing to commit.` Then change a config value, backup again → new
-   commit appears in `mcgit log` and on GitHub.
-
-Repeat with `velocity/build/libs/McGit-Velocity-0.1.0.jar` on a Velocity
-3.4/3.5 proxy and `bungee/build/libs/McGit-Bungee-0.1.0.jar` on Waterfall —
-same steps, proxy root instead of server root.
+> Velocity 4.x requires Java 25 and is **not** supported by the current adapter.
 
 ## Architecture
 
 ```
 core/       platform-agnostic: McGitCore, GitService (JGit), SecretsScrubber,
-            IgnoreManager, McGitConfig(Loader), WorldSaver, McGitLogger
+            IgnoreManager, McGitConfig(Loader), CommandRouter, CommandHelp,
+            LanguageManager/Messages, WorldSaver, McGitLogger
 bukkit/     Spigot/Paper adapter (plugin.yml, WorldSaver = world.save())
 velocity/   Velocity 3.4/3.5 adapter (velocity-plugin.json, SimpleCommand)
 bungee/     BungeeCord/Waterfall adapter (plugin.yml, Command)
@@ -384,6 +392,49 @@ never touch git on the main thread. Reentrancy is guarded — a second
 ```
 
 Core tests cover scrubbing, ignore generation, commit/push against local bare
-repos (`file://`), nothing-to-commit detection, commit history, and
-non-fast-forward recovery. Real-server smoke tests (Paper/Velocity/Waterfall +
-GitHub) are the remaining manual verification step.
+repos (`file://`), nothing-to-commit detection, commit history,
+non-fast-forward recovery, command routing/tab-completion, localization
+loading/fallback, and update-checker logic. Real-server smoke tests
+(Paper/Velocity/Waterfall + GitHub) are the remaining manual verification step.
+
+## Smoke test checklist (~5 min)
+
+Verifies the plugin end-to-end on a real server before production use.
+
+1. **Build & deploy** — `./gradlew :bukkit:build`, copy
+   `bukkit/build/libs/McGit-Bukkit-<version>.jar` into a test Paper/Spigot
+   server's `plugins/` folder, start it. Confirm `McGit enabled` in console
+   and that `plugins/McGit/mcgit.yml` was generated.
+2. **Create the GitHub repo** — new *private* repo, e.g. `mcgit-backups`.
+   Create a **fine-grained PAT**: Repository access → only that repo,
+   Permissions → **Contents: Read and write**. Copy the token.
+3. **Configure** — edit `plugins/McGit/mcgit.yml`:
+   `repo.url: "https://github.com/<you>/mcgit-backups.git"`,
+   `repo.branch: "servers/test"`. Put the PAT in `token.local` in the
+   **server root** (or set env `MCGIT_GITHUB_TOKEN`).
+4. **Backup** — run `mcgit backup` in console. Expect
+   `Backup complete — pushed`. Check the GitHub repo: branch
+   `servers/test` should contain `server.properties`, `bukkit.yml`,
+   `plugins/McGit/mcgit.yml`, `.gitignore` — and **no** `world/` files.
+5. **Verify commands** — `mcgit status` (branch/HEAD/remote),
+   `mcgit log` (commit listed), `mcgit commit -m "smoke test"` → new commit
+   with your message appears in `mcgit log` and on GitHub. Then `mcgit backup`
+   again → `Nothing to commit.`
+
+Repeat with `velocity/build/libs/McGit-Velocity-<version>.jar` on a Velocity
+3.4/3.5 proxy and `bungee/build/libs/McGit-Bungee-<version>.jar` on Waterfall —
+same steps, proxy root instead of server root.
+
+## Contributing
+
+- Build and test: `./gradlew build` / `./gradlew :core:test` (JUnit 5).
+- Bytecode targets Java 17 (`options.release = 17`); compile against the
+  newest API your module supports — `paper-api:1.20.4` for Bukkit,
+  `velocity-api:3.4.0` for Velocity.
+- All user-facing strings must go through `messages().t(key, ...)` — add new
+  keys to `core/src/main/resources/languages/en_us.yml` **and** `ru_ru.yml` /
+  `tr_tr.yml`; missing keys fall back to `en_us` automatically.
+- New subcommands start in `core`'s `CommandRouter` — adapters translate the
+  `Route` result; keep tab-completion hierarchical.
+- See `AGENTS.md` for module layout, threading invariants, and release
+  checklist.
