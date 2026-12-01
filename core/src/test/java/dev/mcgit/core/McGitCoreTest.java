@@ -173,4 +173,157 @@ class McGitCoreTest {
         assertEquals(result, results.get(0));
         core.close();
     }
+
+    // ---- path-scoped backup (/mcgit backup <path>) ----
+
+    private void seedScopedTree() throws Exception {
+        Files.createDirectories(serverRoot.resolve("plugins/Essentials"));
+        Files.writeString(serverRoot.resolve("plugins/Essentials/config.yml"),
+                "nickname: \"&6Admin\"\n");
+        Files.writeString(serverRoot.resolve("server.properties"),
+                "server-port=25565\n");
+    }
+
+    @Test
+    void scopedBackupCommitsOnlyTheGivenPath() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedScopedTree();
+
+        BackupResult result = core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL,
+                null, List.of("plugins/Essentials")).get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.SUCCESS, result.status());
+
+        // The out-of-scope file must still be uncommitted.
+        List<GitService.FileDiff> remaining = core.diff().get(5, TimeUnit.SECONDS);
+        assertTrue(remaining.stream().anyMatch(d -> d.path().equals("server.properties")),
+                "out-of-scope change must remain uncommitted: " + remaining);
+        assertFalse(remaining.stream().anyMatch(d -> d.path().startsWith("plugins/Essentials")),
+                "scoped path must be fully committed: " + remaining);
+
+        // And it lands in history.
+        List<CommitInfo> commits = core.log(10).get(5, TimeUnit.SECONDS);
+        assertEquals(1, commits.size());
+        core.close();
+    }
+
+    @Test
+    void scopedBackupSingleFile() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedScopedTree();
+
+        BackupResult result = core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL,
+                null, List.of("plugins/Essentials/config.yml")).get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.SUCCESS, result.status());
+
+        List<GitService.FileDiff> remaining = core.diff().get(5, TimeUnit.SECONDS);
+        assertTrue(remaining.stream().anyMatch(d -> d.path().equals("server.properties")));
+        core.close();
+    }
+
+    @Test
+    void scopedBackupRejectsBadPaths() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedScopedTree();
+
+        for (String bad : List.of("../escape", "plugins/../../etc", ".git",
+                ".git/config", "does/not/exist", "")) {
+            BackupResult r = core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL,
+                    null, List.of(bad)).get(10, TimeUnit.SECONDS);
+            assertEquals(BackupResult.Status.FAILED, r.status(),
+                    "path should be rejected: '" + bad + "'");
+        }
+        assertFalse(Files.isDirectory(serverRoot.resolve(".git")),
+                "rejected paths must not initialize a repo");
+        core.close();
+    }
+
+    @Test
+    void scopedBackupNothingToCommitWhenClean() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedScopedTree();
+        core.backupNow().get(10, TimeUnit.SECONDS); // commit everything
+
+        BackupResult r = core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL,
+                null, List.of("plugins/Essentials")).get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.NOTHING_TO_COMMIT, r.status());
+        core.close();
+    }
+
+    @Test
+    void suggestPathsListsRootEntries() throws Exception {
+        McGitCore core = new McGitCore(serverRoot, writeConfig(""), QUIET);
+        Files.createDirectories(serverRoot.resolve("plugins/Essentials"));
+        Files.writeString(serverRoot.resolve("bukkit.yml"), "settings: {}\n");
+
+        List<String> all = core.suggestPaths("");
+        assertTrue(all.contains("plugins/"), "dirs get trailing slash: " + all);
+        assertTrue(all.contains("bukkit.yml"));
+        assertFalse(all.contains(".git/"));
+
+        List<String> filtered = core.suggestPaths("plu");
+        assertEquals(List.of("plugins/"), filtered);
+
+        List<String> nested = core.suggestPaths("plugins/");
+        assertTrue(nested.contains("plugins/Essentials/"),
+                "nested completion: " + nested);
+        core.close();
+    }
+
+    // ---- /mcgit doctor ----
+
+    @Test
+    void doctorReportsNoRepoBeforeFirstBackup() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        DoctorReport report = core.doctor().get(10, TimeUnit.SECONDS);
+        assertFalse(report.repoExists());
+        core.close();
+    }
+
+    @Test
+    void doctorReportsAuditAfterBackup() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        DoctorReport report = core.doctor().get(10, TimeUnit.SECONDS);
+        assertTrue(report.repoExists());
+        assertTrue(report.gitDirBytes() > 0);
+        assertEquals("servers/default", report.branch());
+        // No remote tracking ref in this test repo → unknown, not zero.
+        assertNull(report.unpushedCommits());
+        core.close();
+    }
+
+    // ---- /mcgit dashboard ----
+
+    @Test
+    void dashboardListsLocalNodeWithTip() throws Exception {
+        McGitCore core = startedCore(writeConfig("""
+                dashboard:
+                  nodes:
+                    - "servers/lobby"
+                """));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        var nodes = core.dashboard().get(10, TimeUnit.SECONDS);
+        assertEquals(2, nodes.size());
+        DashboardNode local = nodes.get(0);
+        assertTrue(local.local());
+        assertEquals("servers/default", local.branch());
+        assertNotNull(local.tip());
+        // Configured remote node: no such branch → empty tip, not an error.
+        DashboardNode remote = nodes.get(1);
+        assertFalse(remote.local());
+        assertEquals("servers/lobby", remote.branch());
+        assertNull(remote.tip());
+        core.close();
+    }
+
+    @Test
+    void dashboardEmptyBeforeFirstBackup() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        assertTrue(core.dashboard().get(10, TimeUnit.SECONDS).isEmpty());
+        core.close();
+    }
 }

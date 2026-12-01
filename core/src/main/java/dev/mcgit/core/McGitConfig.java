@@ -28,8 +28,23 @@ public final class McGitConfig {
     /** Run one final backup during plugin shutdown before the core closes. */
     public final boolean backupOnShutdown;
     public final String credentialUsername;
-    /** Minutes between automatic backups; 0 disables scheduling. */
+    /** How automatic backups are triggered. */
+    public enum AutoBackupMode {
+        /** Legacy fixed-period timer ({@code auto-backup-interval-minutes}). */
+        INTERVAL,
+        /** Fire after detected changes settle for {@code debounce-settle-minutes},
+         *  with {@code auto-backup-interval-minutes} as the max-wait safety flush. */
+        DEBOUNCED
+    }
+
+    /** Auto-backup scheduling mode. */
+    public final AutoBackupMode autoBackupMode;
+    /** Minutes between automatic backups / debounced max-wait; 0 disables scheduling. */
     public final int autoBackupIntervalMinutes;
+    /** Debounced mode: quiet period after the last detected change (minutes). */
+    public final int debounceSettleMinutes;
+    /** Debounced mode: how often the worktree is polled for changes (minutes). */
+    public final int debounceCheckMinutes;
 
     /** Periodic GitHub release check for newer McGit versions. */
     public final boolean updateCheckEnabled;
@@ -42,6 +57,13 @@ public final class McGitConfig {
 
     /** Extra command aliases beyond {@code /mcgit} (e.g. {@code git}, {@code mg}). */
     public final List<String> commandAliases;
+
+    /** Servers shown by {@code /mcgit dashboard}; the local node is always first. */
+    public record DashboardNodeSpec(String name, String branch) {
+    }
+
+    /** Configured dashboard nodes (may be empty — local node still shows). */
+    public final List<DashboardNodeSpec> dashboardNodes;
 
     /** Play a sound when a player enters an unknown/invalid subcommand. */
     public final boolean errorSoundEnabled;
@@ -71,12 +93,16 @@ public final class McGitConfig {
         this.autoPush = b.autoPush;
         this.backupOnShutdown = b.backupOnShutdown;
         this.credentialUsername = b.credentialUsername;
+        this.autoBackupMode = b.autoBackupMode;
         this.autoBackupIntervalMinutes = b.autoBackupIntervalMinutes;
+        this.debounceSettleMinutes = b.debounceSettleMinutes;
+        this.debounceCheckMinutes = b.debounceCheckMinutes;
         this.updateCheckEnabled = b.updateCheckEnabled;
         this.updateCheckIntervalHours = b.updateCheckIntervalHours;
         this.updateNotifyPlayers = b.updateNotifyPlayers;
         this.updateNotifyOnJoin = b.updateNotifyOnJoin;
         this.commandAliases = List.copyOf(b.commandAliases);
+        this.dashboardNodes = List.copyOf(b.dashboardNodes);
         this.errorSoundEnabled = b.errorSoundEnabled;
         this.errorSound = b.errorSound;
         this.errorSoundVolume = b.errorSoundVolume;
@@ -112,12 +138,16 @@ public final class McGitConfig {
         private boolean autoPush = true;
         private boolean backupOnShutdown = true;
         private String credentialUsername = "x-access-token";
+        private AutoBackupMode autoBackupMode = AutoBackupMode.DEBOUNCED;
         private int autoBackupIntervalMinutes = 0;
+        private int debounceSettleMinutes = 15;
+        private int debounceCheckMinutes = 5;
         private boolean updateCheckEnabled = true;
         private int updateCheckIntervalHours = 24;
         private boolean updateNotifyPlayers = true;
         private boolean updateNotifyOnJoin = true;
         private final List<String> commandAliases = new ArrayList<>(List.of("git", "mg"));
+        private final List<DashboardNodeSpec> dashboardNodes = new ArrayList<>();
         private boolean errorSoundEnabled = true;
         private String errorSound = "ENTITY_VILLAGER_NO";
         private float errorSoundVolume = 1.0f;
@@ -139,7 +169,10 @@ public final class McGitConfig {
         public Builder autoPush(boolean v) { this.autoPush = v; return this; }
         public Builder backupOnShutdown(boolean v) { this.backupOnShutdown = v; return this; }
         public Builder credentialUsername(String v) { this.credentialUsername = v; return this; }
+        public Builder autoBackupMode(AutoBackupMode v) { this.autoBackupMode = v; return this; }
         public Builder autoBackupIntervalMinutes(int v) { this.autoBackupIntervalMinutes = v; return this; }
+        public Builder debounceSettleMinutes(int v) { this.debounceSettleMinutes = v; return this; }
+        public Builder debounceCheckMinutes(int v) { this.debounceCheckMinutes = v; return this; }
         public Builder updateCheckEnabled(boolean v) { this.updateCheckEnabled = v; return this; }
         public Builder updateCheckIntervalHours(int v) { this.updateCheckIntervalHours = v; return this; }
         public Builder updateNotifyPlayers(boolean v) { this.updateNotifyPlayers = v; return this; }
@@ -159,6 +192,14 @@ public final class McGitConfig {
             String a = sanitizeAlias(v);
             if (a != null && !commandAliases.contains(a)) {
                 commandAliases.add(a);
+            }
+            return this;
+        }
+        /** Adds a dashboard node; blank names/branches are rejected. */
+        public Builder addDashboardNode(String name, String branch) {
+            if (name != null && branch != null
+                    && !name.isBlank() && !branch.isBlank()) {
+                dashboardNodes.add(new DashboardNodeSpec(name.trim(), branch.trim()));
             }
             return this;
         }

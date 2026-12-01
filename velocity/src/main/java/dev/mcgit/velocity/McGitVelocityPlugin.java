@@ -13,6 +13,7 @@ import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
+import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
@@ -39,7 +40,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.20",
+        version = "0.3.0",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -52,6 +53,7 @@ public final class McGitVelocityPlugin {
     private volatile McGitCore core;
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
+    private DebouncedBackup debouncer;
     private DiscordNotifier discord;
     private UpdateChecker updates;
     private ScheduledTask updateTask;
@@ -104,15 +106,45 @@ public final class McGitVelocityPlugin {
             autoBackupTask.cancel();
             autoBackupTask = null;
         }
-        int minutes = core.config().autoBackupIntervalMinutes;
+        debouncer = null;
+        McGitConfig cfg = core.config();
+        int minutes = cfg.autoBackupIntervalMinutes;
         if (minutes <= 0) {
             return;
         }
-        Duration interval = Duration.ofMinutes(minutes);
+        if (cfg.autoBackupMode == McGitConfig.AutoBackupMode.INTERVAL) {
+            Duration interval = Duration.ofMinutes(minutes);
+            autoBackupTask = proxy.getScheduler()
+                    .buildTask(this, this::runScheduledBackup)
+                    .delay(interval).repeat(interval).schedule();
+            logger.info("Auto-backup scheduled every {} minute(s)", minutes);
+            return;
+        }
+        debouncer = new DebouncedBackup(cfg.debounceSettleMinutes, minutes);
+        Duration interval = Duration.ofMinutes(cfg.debounceCheckMinutes);
         autoBackupTask = proxy.getScheduler()
-                .buildTask(this, this::runScheduledBackup)
+                .buildTask(this, this::runDebouncedCheck)
                 .delay(interval).repeat(interval).schedule();
-        logger.info("Auto-backup scheduled every {} minute(s)", minutes);
+        logger.info("Debounced auto-backup: check every {} min, settle {} min, max-wait {} min",
+                cfg.debounceCheckMinutes, cfg.debounceSettleMinutes, minutes);
+    }
+
+    /**
+     * One debounced poll; {@link DebouncedBackup#tick} runs on the git
+     * thread (changeSignature's completion thread) — backupNow() is safe
+     * off-main on a proxy (no WorldSaver).
+     */
+    private void runDebouncedCheck() {
+        McGitCore c = core;
+        DebouncedBackup d = debouncer;
+        if (c == null || d == null) {
+            return;
+        }
+        c.changeSignature().thenAccept(sig -> {
+            if (d.tick(sig != null, sig, System.nanoTime())) {
+                runScheduledBackup();
+            }
+        });
     }
 
     private void runScheduledBackup() {

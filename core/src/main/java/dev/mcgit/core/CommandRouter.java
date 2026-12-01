@@ -11,9 +11,11 @@ import java.util.Locale;
  *
  * <p>Hierarchy:
  * <pre>
- *   /mcgit backup                     run a backup now
+ *   /mcgit backup [path]              run a backup now (optionally scoped)
  *   /mcgit commit [-m "message"]      backup with default or custom message
  *   /mcgit status|log|last|diff       read-only inspection
+ *   /mcgit doctor                     repository health &amp; size audit
+ *   /mcgit dashboard                  multi-server backup status overview
  *   /mcgit tree tag &lt;name&gt;           named restore point at HEAD
  *   /mcgit tree restore &lt;ref&gt;        extract ref into backups/restore-ts/
  *   /mcgit reload|help
@@ -24,7 +26,7 @@ public final class CommandRouter {
 
     public enum Action {
         HELP, BACKUP, COMMIT, COMMIT_USAGE, STATUS, LOG, LAST, DIFF,
-        TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
+        DOCTOR, DASHBOARD, TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
     }
 
     /**
@@ -52,13 +54,16 @@ public final class CommandRouter {
 
         return switch (head) {
             case "help" -> new Route(Action.HELP, "help", null, null, null);
-            case "backup" -> new Route(Action.BACKUP, "backup", null, null, null);
+            case "backup" -> new Route(Action.BACKUP, "backup",
+                    args.length > 1 ? join(args, 1) : null, null, null);
             case "commit" -> parseCommit(args);
             case "status" -> new Route(Action.STATUS, "status", null, null, null);
             case "log" -> new Route(Action.LOG, "log",
                     args.length > 1 ? args[1] : null, null, null);
             case "last" -> new Route(Action.LAST, "last", null, null, null);
             case "diff" -> new Route(Action.DIFF, "diff", null, null, null);
+            case "doctor" -> new Route(Action.DOCTOR, "doctor", null, null, null);
+            case "dashboard" -> new Route(Action.DASHBOARD, "dashboard", null, null, null);
             case "reload" -> new Route(Action.RELOAD, "reload", null, null, null);
             case "tree" -> parseTree(args);
             case "tag" -> new Route(Action.TAG, "tag",

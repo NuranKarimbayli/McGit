@@ -49,6 +49,7 @@ public final class IgnoreManager {
         patterns.add("*.lck");          // JUL lock files (proxy.log.0.lck) — held open while running
         addTokenPattern(patterns, config.tokenFile);
         patterns.add("config.local.yml");
+        patterns.add("secrets.local.yml"); // local config overlay — may hold tokens/secrets
         if (!config.trackPluginJars) {
             // Matches plugin/*.jar at any depth, including plugins/x.jar itself
             // (gitignore '**/' matches zero or more directories).

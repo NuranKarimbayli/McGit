@@ -212,12 +212,26 @@ public final class GitService implements Closeable {
                                   SecretsScrubber scrubber,
                                   java.util.function.Consumer<BackupPhase> phaseListener)
             throws Exception {
+        return commitAll(message, authorName, authorEmail, scrubber, phaseListener, null);
+    }
+
+    /**
+     * As {@link #commitAll(String, String, String, SecretsScrubber,
+     * java.util.function.Consumer)} but stages only {@code pathPatterns}
+     * (git pathspecs relative to the worktree root) instead of everything.
+     * Other worktree changes stay uncommitted — standard partial-commit
+     * semantics. {@code null}/empty stages everything.
+     */
+    public CommitResult commitAll(String message, String authorName, String authorEmail,
+                                  SecretsScrubber scrubber,
+                                  java.util.function.Consumer<BackupPhase> phaseListener,
+                                  List<String> pathPatterns) throws Exception {
         long start = System.nanoTime();
         // Stage everything not excluded by .gitignore. On Windows another
         // process (antivirus, indexer, the server itself) can briefly lock a
         // file — JGit surfaces that as JGitInternalException wrapping an
         // IOException — so retry a few times before giving up.
-        stageAllWithRetry();
+        stageAllWithRetry(pathPatterns);
 
         Repository repo = git.getRepository();
         int untracked = untrackIgnoredFiles(repo);
@@ -263,10 +277,22 @@ public final class GitService implements Closeable {
      * for an unreadable file so the error names the culprit.
      */
     private void stageAllWithRetry() throws Exception {
+        stageAllWithRetry(null);
+    }
+
+    private void stageAllWithRetry(List<String> pathPatterns) throws Exception {
         JGitInternalException last = null;
         for (int attempt = 1; attempt <= 3; attempt++) {
             try {
-                git.add().addFilepattern(".").call();
+                if (pathPatterns == null || pathPatterns.isEmpty()) {
+                    git.add().addFilepattern(".").call();
+                } else {
+                    var add = git.add();
+                    for (String pattern : pathPatterns) {
+                        add.addFilepattern(pattern);
+                    }
+                    add.call();
+                }
                 return;
             } catch (JGitInternalException e) {
                 last = e;
@@ -623,6 +649,16 @@ public final class GitService implements Closeable {
      * the preview matches what {@code /mcgit backup} would do.
      */
     public List<FileDiff> diffPreview(SecretsScrubber scrubber) throws Exception {
+        return diffPreview(scrubber, null);
+    }
+
+    /**
+     * As {@link #diffPreview(SecretsScrubber)} but restricted to changes
+     * under {@code pathPrefixes} (relative posix paths, e.g.
+     * {@code plugins/Essentials}). {@code null}/empty previews everything.
+     */
+    public List<FileDiff> diffPreview(SecretsScrubber scrubber,
+                                      List<String> pathPrefixes) throws Exception {
         Repository repo = git.getRepository();
         Status st = git.status().call();
         ObjectId headTree = repo.resolve(Constants.HEAD + "^{tree}");
@@ -645,6 +681,13 @@ public final class GitService implements Closeable {
         }
         for (String p : st.getUntracked()) {
             paths.putIfAbsent(p, ChangeKind.UNTRACKED);
+        }
+        if (pathPrefixes != null && !pathPrefixes.isEmpty()) {
+            List<String> prefixes = pathPrefixes.stream()
+                    .map(p -> p.replace('\\', '/').replaceAll("/+$", ""))
+                    .filter(p -> !p.isEmpty()).toList();
+            paths.keySet().removeIf(path -> prefixes.stream().noneMatch(
+                    pre -> path.equals(pre) || path.startsWith(pre + "/")));
         }
 
         List<FileDiff> diffs = new ArrayList<>();
@@ -683,6 +726,37 @@ public final class GitService implements Closeable {
         }
         diffs.sort(Comparator.comparing(FileDiff::path));
         return diffs;
+    }
+
+    /**
+     * Cheap change signature for debounced auto-backup polling: {@code null}
+     * when the worktree is clean (including redaction-only diffs under a
+     * scrubber), otherwise a stable string of sorted changed paths. Uses only
+     * {@code git status} — no file reads — so it is safe to call frequently.
+     */
+    public String changeSignature(SecretsScrubber scrubber) throws Exception {
+        Repository repo = git.getRepository();
+        Status st = git.status().call();
+        boolean any = !st.getAdded().isEmpty() || !st.getRemoved().isEmpty()
+                || !st.getMissing().isEmpty() || !st.getUntracked().isEmpty()
+                || !st.getConflicting().isEmpty() || !st.getChanged().isEmpty()
+                || !st.getModified().isEmpty();
+        if (!any) {
+            return null;
+        }
+        if (scrubber != null && scrubber.isActive()
+                && onlySecretDiffs(st, repo, scrubber)) {
+            return null;
+        }
+        java.util.TreeSet<String> paths = new java.util.TreeSet<>();
+        paths.addAll(st.getAdded());
+        paths.addAll(st.getChanged());
+        paths.addAll(st.getModified());
+        paths.addAll(st.getRemoved());
+        paths.addAll(st.getMissing());
+        paths.addAll(st.getUntracked());
+        paths.addAll(st.getConflicting());
+        return String.join("\n", paths);
     }
 
     /** Bytes of {@code path} in the HEAD tree, or empty when absent/unborn. */
@@ -832,6 +906,45 @@ public final class GitService implements Closeable {
         }
     }
 
+    /**
+     * Single best-effort fetch of {@code origin} to refresh remote-tracking
+     * refs (used by {@code /mcgit dashboard}). Returns false when no remote is
+     * configured or the fetch fails — callers fall back to local refs.
+     */
+    public boolean fetchRemote() {
+        try {
+            Repository repo = git.getRepository();
+            if (repo.getConfig().getString("remote", "origin", "url") == null) {
+                return false;
+            }
+            git.fetch().setRemote("origin").call();
+            return true;
+        } catch (Exception e) {
+            log.warn("Remote fetch failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Tip commit of {@code branch} for dashboard display: prefers the remote
+     * tracking ref {@code refs/remotes/origin/<branch>}, falls back to the
+     * local {@code refs/heads/<branch>}. Returns null when the branch has no
+     * commits reachable from either ref.
+     */
+    public CommitInfo branchTip(String branch) throws Exception {
+        Repository repo = git.getRepository();
+        ObjectId id = repo.resolve("refs/remotes/origin/" + branch);
+        if (id == null) {
+            id = repo.resolve("refs/heads/" + branch);
+        }
+        if (id == null) {
+            return null;
+        }
+        RevCommit commit = repo.parseCommit(id);
+        return new CommitInfo(commit.name(), commit.getShortMessage(),
+                commit.getCommitTime());
+    }
+
     /** Last {@code max} commits reachable from HEAD, newest first. */
     public List<CommitInfo> recentCommits(int max) throws Exception {
         List<CommitInfo> commits = new ArrayList<>();
@@ -928,6 +1041,103 @@ public final class GitService implements Closeable {
             }
         }
         return true;
+    }
+
+    // ---- repository health audit (/mcgit doctor) ----
+
+    /** A worktree file exceeding the doctor size threshold. */
+    public record LargeFile(String path, long sizeBytes) {
+    }
+
+    /** Total size in bytes of the {@code .git} directory (0 when absent). */
+    public long gitDirSize() {
+        Path gitDir = workDir.resolve(".git");
+        if (!Files.isDirectory(gitDir)) {
+            return 0;
+        }
+        try (Stream<Path> walk = Files.walk(gitDir)) {
+            return walk.filter(Files::isRegularFile)
+                    .mapToLong(p -> {
+                        try {
+                            return Files.size(p);
+                        } catch (IOException e) {
+                            return 0;
+                        }
+                    }).sum();
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * Worktree files larger than {@code minBytes}, largest first, capped at
+     * {@code limit}. Skips {@code .git}, heavy runtime dirs and {@code world*}
+     * (gitignored anyway) — the audit targets files that could actually end
+     * up in the repository.
+     */
+    public List<LargeFile> largeFiles(long minBytes, int limit) {
+        List<LargeFile> found = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(workDir)) {
+            walk.filter(Files::isRegularFile)
+                    .filter(p -> {
+                        for (Path part : workDir.relativize(p)) {
+                            String name = part.toString().toLowerCase(Locale.ROOT);
+                            if (SCAN_SKIP_DIRS.contains(name) || name.startsWith("world")) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    })
+                    .forEach(p -> {
+                        try {
+                            long size = Files.size(p);
+                            if (size > minBytes) {
+                                found.add(new LargeFile(
+                                        workDir.relativize(p).toString().replace('\\', '/'),
+                                        size));
+                            }
+                        } catch (IOException ignored) {
+                        }
+                    });
+        } catch (IOException e) {
+            log.warn("Doctor file scan failed: " + e.getMessage());
+        }
+        found.sort(Comparator.comparingLong(LargeFile::sizeBytes).reversed());
+        return found.size() > limit ? found.subList(0, limit) : found;
+    }
+
+    /**
+     * Number of commits on HEAD not reachable from {@code refs/remotes/origin/
+     * <branch>} — i.e. unpushed work. Returns {@code null} when the remote
+     * tracking ref doesn't exist (never fetched / no upstream).
+     */
+    public Integer unpushedCount(String branch) throws Exception {
+        Repository repo = git.getRepository();
+        ObjectId head = repo.resolve(Constants.HEAD);
+        if (head == null) {
+            return 0;
+        }
+        Ref remote = repo.findRef("refs/remotes/origin/" + branch);
+        if (remote == null) {
+            return null;
+        }
+        try (RevWalk walk = new RevWalk(repo)) {
+            walk.markStart(walk.parseCommit(head));
+            walk.markUninteresting(walk.parseCommit(remote.getObjectId()));
+            int count = 0;
+            for (RevCommit ignored : walk) {
+                if (++count > 100_000) {
+                    break; // safety bound on pathological histories
+                }
+            }
+            return count;
+        }
+    }
+
+    /** Whether {@code remote.origin.url} is configured in the repo. */
+    public boolean remoteConfigured() {
+        return git != null && git.getRepository().getConfig()
+                .getString("remote", "origin", "url") != null;
     }
 
     private static String firstLine(String s) {

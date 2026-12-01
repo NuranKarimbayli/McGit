@@ -58,6 +58,8 @@ public final class McGitCore implements Closeable {
     private volatile BackupStats activeStats = BackupStats.EMPTY;
     /** Custom commit message for the in-flight backup ({@code /mcgit commit -m}). */
     private volatile String activeCommitMessage;
+    /** Path scope for the in-flight backup ({@code /mcgit backup <path>}). */
+    private volatile List<String> activePaths;
     private volatile long submittedNanos;
 
     public McGitCore(Path serverRoot, Path configFile, McGitLogger logger) {
@@ -116,6 +118,14 @@ public final class McGitCore implements Closeable {
         }
         McGitConfigLoader.LoadResult loaded = McGitConfigLoader.loadOrCreate(configFile);
         this.config = loaded.config();
+        if (loaded.localOverridesApplied()) {
+            logger.info("Applied overrides from secrets.local.yml.");
+        }
+        try {
+            McGitConfigLoader.ensureTemplate(configFile, logger);
+        } catch (IOException e) {
+            logger.warn("Could not extract config.template.yml: " + e.getMessage());
+        }
         if (loaded.created()) {
             logger.info("Created default config at " + configFile
                     + " — set repo.url and repo.branch before the first backup.");
@@ -185,8 +195,33 @@ public final class McGitCore implements Closeable {
      */
     public CompletableFuture<BackupResult> backupNow(BackupTrigger trigger,
                                                      String commitMessage) {
+        return backupNow(trigger, commitMessage, null);
+    }
+
+    /**
+     * As {@link #backupNow(BackupTrigger, String)} but commits only
+     * {@code paths} — validated relative paths (files or directories) under
+     * the server root, e.g. {@code plugins/Essentials}. {@code null}/empty
+     * backs up the whole tree. Invalid paths fail fast with
+     * {@link BackupResult.Status#FAILED} before any git work.
+     */
+    public CompletableFuture<BackupResult> backupNow(BackupTrigger trigger,
+                                                     String commitMessage,
+                                                     List<String> paths) {
         if (!isStarted()) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.SHUTTING_DOWN));
+        }
+        List<String> scoped = null;
+        if (paths != null && !paths.isEmpty()) {
+            String error = validateBackupPaths(paths);
+            if (error != null) {
+                return CompletableFuture.completedFuture(
+                        BackupResult.of(BackupResult.Status.FAILED, error));
+            }
+            scoped = paths.stream()
+                    .map(p -> p.trim().replace('\\', '/'))
+                    .map(p -> p.replaceAll("/+$", ""))
+                    .toList();
         }
         if (!busy.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.ALREADY_RUNNING));
@@ -194,6 +229,7 @@ public final class McGitCore implements Closeable {
         // Set only after winning the busy flag — an in-flight backup must
         // never pick up a message meant for a rejected concurrent run.
         activeCommitMessage = commitMessage;
+        activePaths = scoped;
         activeTrigger = trigger != null ? trigger : BackupTrigger.MANUAL;
         activeStats = BackupStats.EMPTY;
         submittedNanos = System.nanoTime();
@@ -359,6 +395,124 @@ public final class McGitCore implements Closeable {
     }
 
     /**
+     * Async {@code /mcgit doctor} audit: {@code .git} size, oversized
+     * worktree files, and unpushed-commit count. Safe from any thread;
+     * returns {@link DoctorReport#noRepo()} before the first backup.
+     */
+    public CompletableFuture<DoctorReport> doctor() {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(DoctorReport.noRepo());
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return DoctorReport.noRepo();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    McGitConfig cfg = config;
+                    String branch = cfg != null ? cfg.branch : null;
+                    return new DoctorReport(true, git.gitDirSize(),
+                            git.largeFiles(50L * 1024 * 1024, 20),
+                            git.unpushedCount(branch),
+                            git.remoteConfigured(), branch);
+                } catch (Exception e) {
+                    logger.warn("Doctor audit failed: " + e.getMessage());
+                    return DoctorReport.noRepo();
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(DoctorReport.noRepo());
+        }
+    }
+
+    /**
+     * Async {@code /mcgit dashboard}: aggregates the tip commit of every
+     * configured node branch plus the local server. Attempts one best-effort
+     * fetch first so remote tips are fresh; falls back to local refs on
+     * failure. Safe to call from any thread.
+     */
+    public CompletableFuture<java.util.List<DashboardNode>> dashboard() {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(java.util.List.of());
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return java.util.List.<DashboardNode>of();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    git.fetchRemote();
+
+                    McGitConfig cfg = config;
+                    String localBranch = cfg != null ? cfg.branch : null;
+                    java.util.List<DashboardNode> nodes = new java.util.ArrayList<>();
+                    if (localBranch != null) {
+                        nodes.add(tipNode(localBranch, localBranch,
+                                localBranch, true, git));
+                    }
+                    if (cfg != null) {
+                        for (McGitConfig.DashboardNodeSpec spec : cfg.dashboardNodes) {
+                            if (spec.branch().equals(localBranch)) {
+                                continue; // local node already listed first
+                            }
+                            nodes.add(tipNode(spec.name(), spec.name(),
+                                    spec.branch(), false, git));
+                        }
+                    }
+                    return nodes;
+                } catch (Exception e) {
+                    logger.warn("Dashboard query failed: " + e.getMessage());
+                    return java.util.List.<DashboardNode>of();
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(java.util.List.of());
+        }
+    }
+
+    private static DashboardNode tipNode(String name, String displayName,
+                                         String branch, boolean local,
+                                         GitService git) {
+        try {
+            return new DashboardNode(name, branch, local, git.branchTip(branch));
+        } catch (Exception e) {
+            return DashboardNode.empty(displayName, branch, local);
+        }
+    }
+
+    /**
+     * Async worktree change signature for debounced auto-backup polling.
+     * {@code null} = clean (or no repo / core not running); otherwise a stable
+     * string of sorted changed paths. Safe to call from any thread.
+     */
+    public CompletableFuture<String> changeSignature() {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return null;
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.changeSignature(scrubber);
+                } catch (Exception e) {
+                    logger.debug("Change signature check failed: " + e.getMessage());
+                    return null;
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    /**
      * Async dry-run diff preview for {@code /mcgit diff}; safe from any thread.
      * Returns an empty list when no repo exists yet or the core isn't started.
      */
@@ -449,6 +603,82 @@ public final class McGitCore implements Closeable {
         }
     }
 
+    /**
+     * Validates user-supplied backup paths for {@code /mcgit backup <path>}.
+     * Returns an error description, or {@code null} when every path is a
+     * safe relative file/dir under the server root.
+     */
+    private String validateBackupPaths(List<String> paths) {
+        Path root = serverRoot.toAbsolutePath().normalize();
+        for (String raw : paths) {
+            if (raw == null || raw.isBlank()) {
+                return "empty backup path";
+            }
+            String p = raw.trim().replace('\\', '/');
+            while (p.startsWith("/")) {
+                p = p.substring(1);
+            }
+            if (p.isEmpty() || p.equals(".") || p.startsWith("~")) {
+                return "invalid backup path '" + raw + "'";
+            }
+            // Reject traversal and .git before touching the filesystem.
+            for (String seg : p.split("/")) {
+                if (seg.equals("..") || seg.isEmpty()) {
+                    return "invalid backup path '" + raw + "'";
+                }
+            }
+            String first = p.split("/", 2)[0];
+            if (first.equals(".git") || p.equals(".git")) {
+                return "cannot back up '.git'";
+            }
+            Path resolved = root.resolve(p).normalize();
+            if (!resolved.startsWith(root)) {
+                return "path escapes the server root: '" + raw + "'";
+            }
+            if (!Files.exists(resolved)) {
+                return "path does not exist: '" + raw + "'";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Filesystem tab-completion for {@code /mcgit backup <path>}: lists
+     * entries under {@code prefix}'s parent dir matching its last segment.
+     * Returns relative posix paths; directories get a trailing {@code /}.
+     * Synchronous and cheap (one directory listing) — safe on command threads.
+     */
+    public List<String> suggestPaths(String prefix) {
+        Path root = serverRoot.toAbsolutePath().normalize();
+        String p = prefix == null ? "" : prefix.trim().replace('\\', '/');
+        int slash = p.lastIndexOf('/');
+        Path base = slash >= 0 ? root.resolve(p.substring(0, slash)) : root;
+        String match = (slash >= 0 ? p.substring(slash + 1) : p)
+                .toLowerCase(java.util.Locale.ROOT);
+        base = base.normalize();
+        if (!base.startsWith(root) || !Files.isDirectory(base)) {
+            return List.of();
+        }
+        String dirPrefix = slash >= 0 ? p.substring(0, slash + 1) : "";
+        try (java.util.stream.Stream<Path> stream = Files.list(base)) {
+            return stream
+                    .filter(path -> !path.getFileName().toString().equals(".git"))
+                    .map(path -> {
+                        String name = path.getFileName().toString();
+                        return dirPrefix + name + (Files.isDirectory(path) ? "/" : "");
+                    })
+                    .filter(name -> name.toLowerCase(java.util.Locale.ROOT)
+                            .startsWith(dirPrefix + match))
+                    .sorted(java.util.Comparator
+                            .<String>comparingInt(s -> s.endsWith("/") ? 1 : 0)
+                            .thenComparing(String::compareToIgnoreCase))
+                    .limit(50)
+                    .toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
     private BackupResult doBackup() {
         McGitConfig cfg = config;
         try {
@@ -477,7 +707,7 @@ public final class McGitCore implements Closeable {
             // failure must never break a backup, so failures degrade to zero.
             List<GitService.FileDiff> preview;
             try {
-                preview = git.diffPreview(scrubber);
+                preview = git.diffPreview(scrubber, activePaths);
             } catch (Exception e) {
                 logger.debug("Diff stats unavailable: " + e.getMessage());
                 preview = List.of();
@@ -490,7 +720,8 @@ public final class McGitCore implements Closeable {
                     ? scrubber.scrubFreeText(custom)
                     : renderMessage(cfg.commitMessage, cfg.branch);
             GitService.CommitResult commit = git.commitAll(
-                    message, cfg.authorName, cfg.authorEmail, scrubber, this::emitPhase);
+                    message, cfg.authorName, cfg.authorEmail, scrubber, this::emitPhase,
+                    activePaths);
 
             if (commit.outcome() == GitService.CommitOutcome.NOTHING_TO_COMMIT) {
                 logger.debug("Backup: nothing to commit");

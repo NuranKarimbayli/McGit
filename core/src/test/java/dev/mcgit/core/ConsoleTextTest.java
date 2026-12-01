@@ -35,4 +35,14 @@ class ConsoleTextTest {
         assertEquals("end§", ConsoleText.strip("end§"));
         assertEquals("end&", ConsoleText.strip("end&"));
     }
+
+    @Test
+    void bytesFormatsHumanReadableSizes() {
+        assertEquals("0 B", ConsoleText.bytes(0));
+        assertEquals("512 B", ConsoleText.bytes(512));
+        assertEquals("1.0 KB", ConsoleText.bytes(1024));
+        assertEquals("12.4 MB", ConsoleText.bytes(13_000_000));
+        assertEquals("1.2 GB", ConsoleText.bytes(1_300_000_000));
+        assertEquals("?", ConsoleText.bytes(-1));
+    }
 }

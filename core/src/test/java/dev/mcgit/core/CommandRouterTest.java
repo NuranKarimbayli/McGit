@@ -24,6 +24,12 @@ class CommandRouterTest {
     @Test
     void flatSubcommandsRoute() {
         assertEquals(CommandRouter.Action.BACKUP, parse("backup").action());
+        assertNull(parse("backup").arg());
+        // Path-scoped backup: everything after "backup" is the path.
+        CommandRouter.Route scoped = parse("backup", "plugins/Essentials");
+        assertEquals(CommandRouter.Action.BACKUP, scoped.action());
+        assertEquals("plugins/Essentials", scoped.arg());
+        assertEquals("backup", scoped.sub());
         assertEquals(CommandRouter.Action.STATUS, parse("status").action());
         assertEquals(CommandRouter.Action.LOG, parse("log", "5").action());
         assertEquals("5", parse("log", "5").arg());
@@ -134,7 +140,8 @@ class CommandRouterTest {
     void topLevelSuggestions() {
         assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(new String[]{}));
         assertEquals(List.of("commit"), CommandRouter.suggest(new String[]{"c"}));
-        assertEquals(List.of("diff"), CommandRouter.suggest(new String[]{"d"}));
+        assertEquals(List.of("diff", "doctor", "dashboard"),
+                CommandRouter.suggest(new String[]{"d"}));
     }
 
     @Test

@@ -11,6 +11,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class McGitConfigLoaderTest {
 
+    private static final McGitLogger QUIET = new McGitLogger() {
+        public void debug(String m) { }
+        public void info(String m) { }
+        public void warn(String m) { }
+        public void error(String m) { }
+        public void error(String m, Throwable t) { }
+    };
+
     @TempDir
     Path dir;
 
@@ -117,5 +125,140 @@ class McGitConfigLoaderTest {
     void blankSoundNameFallsBackToDefault() {
         assertEquals("ENTITY_VILLAGER_NO", McGitConfigLoader.normalizeSound("  "));
         assertEquals("ENTITY_PLAYER_LEVELUP", McGitConfigLoader.normalizeSound("entity-player-levelup"));
+    }
+
+    // ---- debounced auto-backup config ----
+
+    @Test
+    void debounceDefaults() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "repo:\n  url: https://example.com/x.git\n");
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertEquals(McGitConfig.AutoBackupMode.DEBOUNCED, c.autoBackupMode);
+        assertEquals(15, c.debounceSettleMinutes);
+        assertEquals(5, c.debounceCheckMinutes);
+    }
+
+    @Test
+    void debounceConfigParsesAndClamps() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                git:
+                  auto-backup-mode: "interval"
+                  auto-backup-interval-minutes: 30
+                  debounce-settle-minutes: -5
+                  debounce-check-minutes: 0
+                """);
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertEquals(McGitConfig.AutoBackupMode.INTERVAL, c.autoBackupMode);
+        assertEquals(30, c.autoBackupIntervalMinutes);
+        assertEquals(0, c.debounceSettleMinutes);   // clamped at 0
+        assertEquals(1, c.debounceCheckMinutes);    // clamped at >= 1
+    }
+
+    @Test
+    void unknownAutoBackupModeFallsBackToDebounced() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "git:\n  auto-backup-mode: \"bogus\"\n");
+        assertEquals(McGitConfig.AutoBackupMode.DEBOUNCED,
+                McGitConfigLoader.loadOrCreate(cfg).config().autoBackupMode);
+    }
+
+    // ---- dashboard.nodes ----
+
+    @Test
+    void dashboardNodesDefaultEmpty() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "repo:\n  branch: \"servers/lobby\"\n");
+        assertTrue(McGitConfigLoader.loadOrCreate(cfg).config()
+                .dashboardNodes.isEmpty());
+    }
+
+    @Test
+    void dashboardNodesParseMapAndStringForms() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                dashboard:
+                  nodes:
+                    - name: "lobby"
+                      branch: "servers/lobby"
+                    - "servers/survival"
+                    - name: ""
+                      branch: ""
+                """);
+        var nodes = McGitConfigLoader.loadOrCreate(cfg).config().dashboardNodes;
+        assertEquals(2, nodes.size());
+        assertEquals(new McGitConfig.DashboardNodeSpec("lobby", "servers/lobby"),
+                nodes.get(0));
+        // Plain string: display name derived from the last path segment.
+        assertEquals(new McGitConfig.DashboardNodeSpec("survival", "servers/survival"),
+                nodes.get(1));
+    }
+
+    // ---- secrets.local.yml overlay ----
+
+    @Test
+    void secretsLocalOverridesAndDeepMerges() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                repo:
+                  url: "https://example.com/base.git"
+                  branch: "servers/a"
+                secrets:
+                  mode: strict
+                  extra-key-patterns: ["foo"]
+                git:
+                  auto-push: true
+                """);
+        Files.writeString(dir.resolve("secrets.local.yml"), """
+                repo:
+                  url: "https://example.com/local.git"
+                secrets:
+                  mode: raw
+                """);
+
+        McGitConfigLoader.LoadResult r = McGitConfigLoader.loadOrCreate(cfg);
+        assertTrue(r.localOverridesApplied());
+        McGitConfig c = r.config();
+        // Overridden scalar wins; untouched siblings survive the deep merge.
+        assertEquals("https://example.com/local.git", c.repoUrl);
+        assertEquals("servers/a", c.branch);
+        assertEquals(McGitConfig.SecretsMode.RAW, c.secretsMode);
+        assertEquals(java.util.List.of("foo"), c.extraSecretKeyPatterns);
+        assertTrue(c.autoPush);
+    }
+
+    @Test
+    void secretsLocalMissingIsFine() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "repo:\n  branch: \"servers/x\"\n");
+        McGitConfigLoader.LoadResult r = McGitConfigLoader.loadOrCreate(cfg);
+        assertFalse(r.localOverridesApplied());
+        assertEquals("servers/x", r.config().branch);
+    }
+
+    @Test
+    void malformedSecretsLocalFailsLoudly() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "repo:\n  branch: \"servers/x\"\n");
+        Files.writeString(dir.resolve("secrets.local.yml"), "repo: [unclosed\n");
+        IOException e = assertThrows(IOException.class,
+                () -> McGitConfigLoader.loadOrCreate(cfg));
+        assertTrue(e.getMessage().contains("secrets.local.yml"));
+    }
+
+    @Test
+    void ensureTemplateExtractsOnceAndNeverOverwrites() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "repo:\n  branch: \"servers/x\"\n");
+        McGitConfigLoader.ensureTemplate(cfg, QUIET);
+        Path template = dir.resolve("config.template.yml");
+        assertTrue(Files.exists(template));
+        String first = Files.readString(template);
+        assertTrue(first.contains("secrets.local.yml"));
+
+        Files.writeString(template, "# my edits\n");
+        McGitConfigLoader.ensureTemplate(cfg, QUIET);
+        assertEquals("# my edits\n", Files.readString(template));
     }
 }

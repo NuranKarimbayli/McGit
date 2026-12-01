@@ -1,0 +1,125 @@
+# =============================================================================
+# McGit — configuration template (reference)
+# =============================================================================
+# This file documents EVERY mcgit.yml option. It is extracted next to
+# mcgit.yml on first run and is never overwritten — edit or delete it freely.
+#
+# secrets.local.yml workflow
+# --------------------------
+# Keep machine-local or sensitive values OUT of mcgit.yml (which is meant to be
+# committed/shared): put them in secrets.local.yml in the same folder
+# (plugins/McGit/). It uses the same YAML shape and is deep-merged over
+# mcgit.yml at startup — every key it sets wins. It is gitignored by default
+# via the managed .gitignore block, so tokens never reach the repo.
+#
+#   # secrets.local.yml — never commit this file
+#   repo:
+#     url: "https://github.com/you/mcgit-backups.git"
+#   token:
+#     file: "token.local"
+#
+# After editing either file run /mcgit reload.
+# =============================================================================
+
+# UI language — a file name inside languages/ without the .yml extension.
+# Bundled: en_us, ru_ru, tr_tr. Add your own <locale>.yml there and set it
+# here, then /mcgit reload. Missing keys fall back to en_us.
+language: "en_us"
+
+repo:
+  # GitHub HTTPS remote, e.g. https://github.com/you/mcgit-backups.git
+  url: ""
+  # Per-server branch, e.g. servers/lobby, servers/survival, servers/proxy
+  branch: "servers/default"
+
+git:
+  author-name: "McGit"
+  author-email: "mcgit@localhost"
+  # {timestamp} is replaced at commit time. /mcgit commit -m "msg" overrides.
+  commit-message: "mcgit backup {timestamp}"
+  # Push to remote after each commit. Set false to only commit locally.
+  auto-push: true
+  # Run one final backup when the server shuts down (/stop, restart).
+  backup-on-shutdown: true
+  # Auto-backup mode:
+  #   debounced = wait until detected changes settle (default — avoids empty
+  #               commits and half-edited files; recommended)
+  #   interval  = legacy fixed-period timer (fires every interval below)
+  auto-backup-mode: "debounced"
+  # Interval mode: minutes between backups. Debounced mode: max-wait — a
+  # backup is forced at most this long after changes first appear.
+  # 0 disables automatic backups entirely.
+  auto-backup-interval-minutes: 0
+  # Debounced mode only: quiet period (minutes) after the last detected
+  # change before a backup fires.
+  debounce-settle-minutes: 15
+  # Debounced mode only: how often the worktree is polled for changes.
+  debounce-check-minutes: 5
+  # Username used with the token for HTTPS auth (any non-empty value works
+  # for PATs).
+  credential-username: "x-access-token"
+
+secrets:
+  # strict = redact values of secret-looking keys in the committed blobs.
+  # raw    = commit file contents verbatim (only for private repos you fully
+  #          trust — secrets.local.yml is the safer place for real secrets).
+  mode: strict
+  # Extra regex fragments matched against config keys, e.g. "discord\\.gg".
+  extra-key-patterns: []
+
+ignore:
+  # Also commit world*/ directories (not recommended — huge and churn-heavy).
+  track-worlds: false
+  # Also commit plugin .jar binaries (off by default to keep repos lean).
+  track-plugin-jars: false
+  # Additional .gitignore patterns, e.g. "plugins/WorldEdit/history/"
+  extra-patterns: []
+
+token:
+  # Resolution order: env var first, then this file (gitignored, never
+  # committed). Typical secrets.local.yml override:
+  #   token:
+  #     env-var: "MCGIT_GITHUB_TOKEN"
+  #     file: "token.local"
+  env-var: "MCGIT_GITHUB_TOKEN"
+  file: "token.local"
+
+commands:
+  # Extra aliases for /mcgit — /git and /mg work out of the box.
+  # Replace the whole list to customize ([] disables all aliases;
+  # /mcgit itself always works). Names: a-z 0-9 _ - (max 16 chars).
+  aliases: ["git", "mg"]
+
+errors:
+  # Play a sound when a player enters an unknown/invalid command.
+  # Bukkit/Paper only — proxies have no player sound API (no-op).
+  sound-enabled: true
+  # Bukkit Sound enum name (ENTITY_VILLAGER_NO, BLOCK_NOTE_BLOCK_BASS, ...).
+  sound: "ENTITY_VILLAGER_NO"
+  volume: 1.0
+  pitch: 1.0
+
+dashboard:
+  # Servers shown by /mcgit dashboard — one entry per backend node.
+  # Each node's tip commit is read from the shared repo's branches (the
+  # single-repo-per-network layout: one branch per server). The local server
+  # is always listed first; entries here add the other nodes. A plain string
+  # works too: "servers/lobby" (name is derived from the last path segment).
+  #
+  # nodes:
+  #   - name: "lobby"
+  #     branch: "servers/lobby"
+  #   - name: "survival"
+  #     branch: "servers/survival"
+  nodes: []
+
+update-check:
+  # Periodically check GitHub Releases for a newer McGit and notify the
+  # console + permitted players (mcgit.update.notify / mcgit.admin).
+  enabled: true
+  # Hours between checks; 0 = check once at startup only.
+  check-interval-hours: 24
+  # Announce a detected update to permitted online players immediately.
+  notify-players: true
+  # Tell permitted players about a pending update when they join.
+  notify-on-join: true

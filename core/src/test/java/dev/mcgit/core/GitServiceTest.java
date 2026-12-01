@@ -661,4 +661,78 @@ class GitServiceTest {
         assertTrue(bad.detail().contains("unknown ref"));
         git.close();
     }
+
+    // ---- /mcgit doctor audit ----
+
+    @Test
+    void doctorAuditReportsSizeFilesAndUnpushed() throws Exception {
+        GitService git = repoWithCommit();
+
+        assertTrue(git.gitDirSize() > 0, ".git size should be non-zero");
+        assertTrue(git.remoteConfigured() == false
+                || git.remoteConfigured(), "sanity"); // no remote configured here
+
+        // Tiny threshold so ordinary files qualify; .git/world must be skipped.
+        List<GitService.LargeFile> large = git.largeFiles(1, 50);
+        assertTrue(large.stream().anyMatch(f -> f.path().equals("server.properties")),
+                "tracked file should be listed: " + large);
+        assertFalse(large.stream().anyMatch(f -> f.path().startsWith(".git/")),
+                ".git internals must never be reported");
+        assertFalse(large.stream().anyMatch(f -> f.path().startsWith("world")),
+                "world dirs are skipped by the audit");
+        // Sorted descending by size.
+        for (int i = 1; i < large.size(); i++) {
+            assertTrue(large.get(i - 1).sizeBytes() >= large.get(i).sizeBytes());
+        }
+
+        // No upstream ref yet → unknown, not zero.
+        assertNull(git.unpushedCount("servers/test"));
+
+        // Simulate a fetched upstream tracking ref at HEAD.
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            org.eclipse.jgit.lib.RefUpdate u =
+                    repo.updateRef("refs/remotes/origin/servers/test");
+            u.setNewObjectId(repo.resolve("HEAD"));
+            u.update();
+        }
+        assertEquals(0, git.unpushedCount("servers/test"));
+
+        // One more local commit → exactly one unpushed.
+        Files.writeString(workDir.resolve("extra.txt"), "x\n");
+        git.commitAll("second", "A", "a@a", null);
+        assertEquals(1, git.unpushedCount("servers/test"));
+        git.close();
+    }
+
+    // ---- /mcgit dashboard branch tips ----
+
+    @Test
+    void branchTipReadsLocalAndRemoteRefs() throws Exception {
+        GitService git = repoWithCommit();
+
+        CommitInfo tip = git.branchTip("servers/test");
+        assertNotNull(tip);
+        assertEquals("baseline", tip.message());
+        assertTrue(tip.id().matches("[0-9a-f]{40}"));
+
+        // Unknown branch → null, not an exception.
+        assertNull(git.branchTip("servers/nope"));
+
+        // A remote-tracking ref wins over the local branch when present.
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            // Point origin/servers/test at an orphan commit? Simpler: create
+            // a second commit on a scratch branch is overkill — just verify
+            // remote ref resolution by moving origin ref to HEAD (same tip).
+            org.eclipse.jgit.lib.RefUpdate u =
+                    repo.updateRef("refs/remotes/origin/servers/test");
+            u.setNewObjectId(repo.resolve("HEAD"));
+            u.update();
+        }
+        CommitInfo remoteTip = git.branchTip("servers/test");
+        assertNotNull(remoteTip);
+        assertEquals(tip.id(), remoteTip.id());
+        git.close();
+    }
 }

@@ -38,3 +38,9 @@ permissions:
   mcgit.update.notify:
     description: Receive McGit update notifications in chat
     default: op
+  mcgit.doctor:
+    description: Allows /mcgit doctor repository health audit
+    default: op
+  mcgit.dashboard:
+    description: Allows /mcgit dashboard multi-server status overview
+    default: op

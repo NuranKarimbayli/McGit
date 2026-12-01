@@ -24,14 +24,22 @@ public final class McGitConfigLoader {
     }
 
     /**
-     * @return the loaded config, plus whether the file had to be created.
+     * Loads {@code mcgit.yml} (creating it on first run), then deep-merges the
+     * optional sibling {@code secrets.local.yml} over it — the local file wins
+     * on every key it sets, which is the supported way to keep tokens and
+     * other machine-local values out of the committed config. Both files are
+     * plain mcgit.yml-format YAML; lists replace wholesale (no element merge).
+     *
+     * @return the loaded config, whether mcgit.yml had to be created, and
+     *         whether secrets.local.yml contributed overrides.
      */
     public static LoadResult loadOrCreate(Path configFile) throws IOException {
         if (Files.notExists(configFile)) {
             Files.createDirectories(configFile.getParent());
             writeDefault(configFile);
-            return new LoadResult(McGitConfig.defaults(), true);
+            return new LoadResult(McGitConfig.defaults(), true, false);
         }
+        Map<String, Object> root;
         try (InputStream in = Files.newInputStream(configFile)) {
             Object raw;
             try {
@@ -40,7 +48,65 @@ public final class McGitConfigLoader {
                 throw new IOException("Invalid mcgit.yml — fix the YAML syntax: "
                         + e.getMessage(), e);
             }
-            return new LoadResult(parse(raw instanceof Map ? castMap(raw) : Map.of()), false);
+            root = raw instanceof Map ? new LinkedHashMap<>(castMap(raw))
+                    : new LinkedHashMap<>();
+        }
+
+        Path localFile = configFile.resolveSibling("secrets.local.yml");
+        boolean localApplied = false;
+        if (Files.exists(localFile)) {
+            Map<String, Object> local;
+            try (InputStream in = Files.newInputStream(localFile)) {
+                Object raw;
+                try {
+                    raw = new Yaml().load(in);
+                } catch (RuntimeException e) {
+                    throw new IOException("Invalid secrets.local.yml — fix the YAML syntax: "
+                            + e.getMessage(), e);
+                }
+                local = raw instanceof Map ? castMap(raw) : Map.of();
+            }
+            deepMerge(root, local);
+            localApplied = true;
+        }
+        return new LoadResult(parse(root), false, localApplied);
+    }
+
+    /**
+     * Recursively merges {@code over} into {@code base}: nested maps merge
+     * key-by-key, every other value (scalars, lists) replaces outright.
+     */
+    @SuppressWarnings("unchecked")
+    private static void deepMerge(Map<String, Object> base, Map<String, Object> over) {
+        for (Map.Entry<String, Object> e : over.entrySet()) {
+            Object bv = base.get(e.getKey());
+            if (bv instanceof Map && e.getValue() instanceof Map) {
+                deepMerge((Map<String, Object>) bv, castMap(e.getValue()));
+            } else {
+                base.put(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    /**
+     * Extracts the bundled {@code config.template.yml} reference next to
+     * {@code mcgit.yml} on first run. Never overwrites — the file is
+     * documentation the admin may edit or delete.
+     */
+    public static void ensureTemplate(Path configFile, McGitLogger log)
+            throws IOException {
+        Path target = configFile.resolveSibling("config.template.yml");
+        if (Files.exists(target)) {
+            return;
+        }
+        Files.createDirectories(target.getParent());
+        try (InputStream in = McGitConfigLoader.class
+                .getResourceAsStream("/config.template.yml")) {
+            if (in == null) {
+                return;
+            }
+            Files.copy(in, target);
+            log.info("Created config.template.yml — a commented reference of every option.");
         }
     }
 
@@ -64,8 +130,16 @@ public final class McGitConfigLoader {
         b.autoPush(bool(git, "auto-push", true));
         b.backupOnShutdown(bool(git, "backup-on-shutdown", true));
         b.credentialUsername(str(git, "credential-username", "x-access-token"));
+        String autoMode = str(git, "auto-backup-mode", "debounced").trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        b.autoBackupMode(autoMode.equals("interval")
+                ? McGitConfig.AutoBackupMode.INTERVAL
+                : McGitConfig.AutoBackupMode.DEBOUNCED);
         // Clamp: negative values would crash platform schedulers at enable.
         b.autoBackupIntervalMinutes(Math.max(0, intVal(git, "auto-backup-interval-minutes", 0)));
+        // Check cadence must stay >= 1 min — schedulers can't run faster.
+        b.debounceSettleMinutes(Math.max(0, intVal(git, "debounce-settle-minutes", 15)));
+        b.debounceCheckMinutes(Math.max(1, intVal(git, "debounce-check-minutes", 5)));
 
         Map<String, Object> update = section(root, "update-check");
         b.updateCheckEnabled(bool(update, "enabled", true));
@@ -105,6 +179,19 @@ public final class McGitConfigLoader {
         b.trackPluginJars(bool(ignore, "track-plugin-jars", false));
         for (Object p : list(ignore, "extra-patterns")) {
             b.addIgnorePattern(String.valueOf(p));
+        }
+
+        Map<String, Object> dashboard = section(root, "dashboard");
+        for (Object n : list(dashboard, "nodes")) {
+            if (n instanceof Map<?, ?> m) {
+                b.addDashboardNode(str(castMap(m), "name", ""),
+                        str(castMap(m), "branch", ""));
+            } else {
+                // Plain "servers/lobby" string — display name = last segment.
+                String branch = String.valueOf(n).trim();
+                String name = branch.substring(branch.lastIndexOf('/') + 1);
+                b.addDashboardNode(name, branch);
+            }
         }
 
         Map<String, Object> token = section(root, "token");
@@ -181,7 +268,7 @@ public final class McGitConfigLoader {
                 # Documentation: each server pushes its own branch to a single repo.
 
                 # UI language — a file name inside languages/ without the .yml
-                # extension. Bundled: en_us, ru_ru. Add your own <locale>.yml
+                # extension. Bundled: en_us, ru_ru, tr_tr. Add your own <locale>.yml
                 # there and set it here, then /mcgit reload.
                 language: "en_us"
 
@@ -200,8 +287,20 @@ public final class McGitConfigLoader {
                   auto-push: true
                   # Run one final backup when the server shuts down (/stop, restart).
                   backup-on-shutdown: true
-                  # Minutes between automatic backups; 0 = manual only (/mcgit backup).
+                  # Auto-backup mode:
+                  #   debounced = wait until detected changes settle (default — avoids
+                  #               empty commits and half-edited files)
+                  #   interval  = legacy fixed-period timer (fires every interval below)
+                  auto-backup-mode: "debounced"
+                  # Interval mode: minutes between backups. Debounced mode: max-wait —
+                  # a backup is forced at most this long after changes first appear.
+                  # 0 disables automatic backups entirely.
                   auto-backup-interval-minutes: 0
+                  # Debounced mode only: quiet period (minutes) after the last detected
+                  # change before a backup fires.
+                  debounce-settle-minutes: 15
+                  # Debounced mode only: how often the worktree is polled for changes.
+                  debounce-check-minutes: 5
                   # Username used with the token for HTTPS auth (any non-empty value works for PATs).
                   credential-username: "x-access-token"
 
@@ -250,10 +349,22 @@ public final class McGitConfigLoader {
                   notify-players: true
                   # Tell permitted players about a pending update when they join.
                   notify-on-join: true
+
+                dashboard:
+                  # Servers shown by /mcgit dashboard — one entry per backend node.
+                  # Each node's tip is read from this repo's branches (the shared
+                  # single-repo-per-network layout). The local server is always
+                  # listed first; entries here add the other nodes.
+                  # nodes:
+                  #   - name: "lobby"
+                  #     branch: "servers/lobby"
+                  #   - name: "survival"
+                  #     branch: "servers/survival"
                 """.formatted(stamp);
         Files.writeString(configFile, text);
     }
 
-    public record LoadResult(McGitConfig config, boolean created) {
+    public record LoadResult(McGitConfig config, boolean created,
+                             boolean localOverridesApplied) {
     }
 }

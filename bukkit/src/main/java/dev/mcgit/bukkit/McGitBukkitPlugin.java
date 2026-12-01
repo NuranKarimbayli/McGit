@@ -3,6 +3,7 @@ package dev.mcgit.bukkit;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
+import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
@@ -38,6 +39,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private volatile McGitCore core;
     private Path serverRoot;
     private BukkitTask autoBackupTask;
+    private DebouncedBackup debouncer;
     private BossBarManager bossBars;
     private DiscordNotifier discord;
     private UpdateChecker updates;
@@ -94,14 +96,46 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             autoBackupTask.cancel();
             autoBackupTask = null;
         }
-        int minutes = core.config().autoBackupIntervalMinutes;
+        debouncer = null;
+        McGitConfig cfg = core.config();
+        int minutes = cfg.autoBackupIntervalMinutes;
         if (minutes <= 0) {
             return;
         }
-        long periodTicks = minutes * 60L * 20L;
-        autoBackupTask = Bukkit.getScheduler().runTaskTimer(this, this::runScheduledBackup,
+        if (cfg.autoBackupMode == McGitConfig.AutoBackupMode.INTERVAL) {
+            long periodTicks = minutes * 60L * 20L;
+            autoBackupTask = Bukkit.getScheduler().runTaskTimer(this, this::runScheduledBackup,
+                    periodTicks, periodTicks);
+            getLogger().info("Auto-backup scheduled every " + minutes + " minute(s)");
+            return;
+        }
+        // Debounced: poll for worktree changes every check-minutes; fire when
+        // the change signature settles for settle-minutes or max-wait hits.
+        debouncer = new DebouncedBackup(cfg.debounceSettleMinutes, minutes);
+        long periodTicks = cfg.debounceCheckMinutes * 60L * 20L;
+        autoBackupTask = Bukkit.getScheduler().runTaskTimer(this, this::runDebouncedCheck,
                 periodTicks, periodTicks);
-        getLogger().info("Auto-backup scheduled every " + minutes + " minute(s)");
+        getLogger().info("Debounced auto-backup: check every " + cfg.debounceCheckMinutes
+                + " min, settle " + cfg.debounceSettleMinutes
+                + " min, max-wait " + minutes + " min");
+    }
+
+    /**
+     * One debounced poll. {@code changeSignature()} completes on the git
+     * thread where {@link DebouncedBackup#tick} is safe to run; the actual
+     * backup is marshalled back to the main thread for WorldSaver safety.
+     */
+    private void runDebouncedCheck() {
+        McGitCore c = core;
+        DebouncedBackup d = debouncer;
+        if (c == null || d == null) {
+            return;
+        }
+        c.changeSignature().thenAccept(sig -> {
+            if (d.tick(sig != null, sig, System.nanoTime())) {
+                Bukkit.getScheduler().runTask(this, this::runScheduledBackup);
+            }
+        });
     }
 
     private void runScheduledBackup() {

@@ -22,6 +22,7 @@ class IgnoreManagerTest {
         assertTrue(patterns.contains("plugins/**/*.jar"));
         assertTrue(patterns.contains("token.local"));
         assertTrue(patterns.contains("config.local.yml"));
+        assertTrue(patterns.contains("secrets.local.yml"));
     }
 
     @Test

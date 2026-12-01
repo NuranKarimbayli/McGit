@@ -29,6 +29,8 @@ public final class McGitPermissions {
     public static final String RESTORE = "mcgit.restore";
     public static final String RELOAD = "mcgit.reload";
     public static final String UPDATE_NOTIFY = "mcgit.update.notify";
+    public static final String DOCTOR = "mcgit.doctor";
+    public static final String DASHBOARD = "mcgit.dashboard";
 
     private McGitPermissions() {
     }
@@ -46,6 +48,8 @@ public final class McGitPermissions {
             case "tag" -> TAG;
             case "restore" -> RESTORE;
             case "reload" -> RELOAD;
+            case "doctor" -> DOCTOR;
+            case "dashboard" -> DASHBOARD;
             default -> null; // help and unknown subcommands need only mcgit.use
         };
     }

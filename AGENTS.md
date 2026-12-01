@@ -193,3 +193,27 @@ response with ready-to-paste SpigotMC texts:
   localized string sent to getLogger()/logger, never for player messages.
 - SpigotMC rule: update messages must NOT use [code]...[/code] BBCode —
   it renders poorly there; use [B]/[I]/[ICODE] or plain text instead.
+
+## M10 additions (v0.3.0)
+
+- Debounced auto-backup: `git.auto-backup-mode` = debounced (default) |
+  interval. `DebouncedBackup` (core) is a pure state machine — adapters poll
+  `McGitCore.changeSignature()` on `debounce-check-minutes`, fire
+  `backupNow(AUTO)` after `debounce-settle-minutes` of quiet, flush at
+  `auto-backup-interval-minutes` max-wait. Manual backups reset the window.
+- Path-scoped backup: `/mcgit backup <path>` → `backupNow(trigger, msg,
+  paths)`; `McGitCore.validateBackupPaths` rejects traversal/.git/missing;
+  GitService partial-add via pathspec. Tab-completion via `suggestPaths`.
+- `/mcgit doctor`: GitService.gitDirSize/largeFiles(minBytes,max)/
+  unpushedCount/remoteConfigured → DoctorReport → DoctorFormatter (shared,
+  all keys in languages/*.yml). unpushedCount null = no upstream ref.
+- `/mcgit dashboard`: `dashboard.nodes` in mcgit.yml (name+branch or plain
+  "servers/x" string). McGitCore.dashboard() does one fetchRemote() then
+  branchTip() per node (origin ref preferred, local fallback) →
+  DashboardFormatter. Local node always first.
+- secrets.local.yml: sibling of mcgit.yml, deep-merged OVER it at load
+  (McGitConfigLoader.loadOrCreate, LoadResult.localOverridesApplied).
+  config.template.yml extracted once via ensureTemplate — never overwritten.
+  Both gitignored via IgnoreManager managed block.
+- Doctor/DashboardFormatter are core classes — adapters only join lines;
+  add new report types the same way (formatter in core, keys in locales).

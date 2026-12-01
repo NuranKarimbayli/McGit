@@ -2,8 +2,10 @@ package dev.mcgit.bungee;
 
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
+import dev.mcgit.core.DoctorFormatter;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.CommandHelp;
+import dev.mcgit.core.DashboardFormatter;
 import dev.mcgit.core.CommandRouter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
@@ -67,11 +69,15 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> msg(sender, line));
-            case BACKUP -> startBackup(sender, null);
-            case COMMIT -> startBackup(sender, route.message());
+            case BACKUP -> startBackup(sender, null, route.arg());
+            case COMMIT -> startBackup(sender, route.message(), null);
             case COMMIT_USAGE -> msg(sender, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
             case DIFF -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
+            case DOCTOR -> core.doctor().thenAccept(report -> reply(sender,
+                    String.join("\n", DoctorFormatter.lines(report, m()))));
+            case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
+                    String.join("\n", DashboardFormatter.lines(nodes, m()))));
             case TAG -> {
                 if (route.arg() == null) {
                     msg(sender, m().t("command.tag-usage"));
@@ -129,13 +135,13 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
         }
     }
 
-    /** Shared backup kickoff for {@code backup} and {@code commit -m}. */
-    private void startBackup(CommandSender sender, String message) {
+    /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
+    private void startBackup(CommandSender sender, String message, String path) {
         msg(sender, m().t("command.starting-backup"));
         McGitCore core = plugin.core();
-        CompletableFuture<BackupResult> future = message == null
-                ? core.backupNow()
-                : core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL, message);
+        CompletableFuture<BackupResult> future = core.backupNow(
+                dev.mcgit.core.BackupTrigger.MANUAL, message,
+                path == null || path.isBlank() ? null : java.util.List.of(path));
         future.thenAccept(result -> reply(sender, describe(result, m())));
     }
 
@@ -156,6 +162,12 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
      */
     @Override
     public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
+        // /mcgit backup <path> — filesystem completion under the proxy root.
+        if (args.length == 2 && args[0].equalsIgnoreCase("backup")
+                && hasPermission(sender, McGitPermissions.BACKUP)) {
+            McGitCore c = plugin.core();
+            return c == null ? java.util.List.of() : c.suggestPaths(args[1]);
+        }
         return CommandRouter.suggest(args).stream()
                 .filter(sub -> {
                     String node = McGitPermissions.requiredNode(sub);

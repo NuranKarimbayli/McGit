@@ -33,12 +33,16 @@
 ## Key features
 
 - **Git-native snapshots** — every backup is a real commit you can diff, tag, branch, and restore with plain git tooling.
+- **Debounced auto-backup** — fires only after detected changes settle, so no empty commits and no half-edited files; a max-wait safety flush guarantees nothing is lost.
+- **Path-scoped backups** — `/mcgit backup plugins/Essentials` commits just that subtree.
 - **Secrets-safe by default** — `secrets.mode: strict` rewrites passwords, tokens, and keys to `********` in committed blobs only; files on disk keep real values.
 - **Grouped commands** — `/mcgit commit [-m "msg"]` for custom commit messages, `/mcgit tree tag|restore` for recovery points, and clean hierarchical tab-completion.
 - **Dry-run diff** — `/mcgit diff` previews exactly what the next backup would commit, with secret scrubbing applied.
 - **Non-destructive restore** — `/mcgit tree restore <ref>` extracts any tag/commit/branch into `backups/restore-<ts>/` without touching the live server.
 - **Configurable aliases** — `/git` and `/mg` work out of the box; fully customizable via `commands.aliases`.
 - **Localized UI** — English, Russian, and Turkish bundled; custom `<locale>.yml` files supported with automatic `en_us` fallback.
+- **Repo health checks** — `/mcgit doctor` audits `.git` size, oversized files vs GitHub's 100 MB limit, and unpushed commits.
+- **Network dashboard** — `/mcgit dashboard` shows the last backup commit of every node in your shared repo.
 - **Discord notifications** — templated embeds after every backup, fully async with 5 s timeouts.
 - **BossBar progress (Bukkit/Paper)** — live progress bar with per-phase titles and sounds during backups.
 - **Update notifications** — async GitHub Releases check notifies console and permitted players.
@@ -69,11 +73,18 @@
      branch: "servers/lobby"        # unique per server!
    git:
      auto-push: true
-     auto-backup-interval-minutes: 60   # 0 = manual only
+     auto-backup-mode: "debounced"      # settle-based auto-backup (default)
+     debounce-settle-minutes: 15        # quiet period before a backup fires
+     auto-backup-interval-minutes: 60   # debounced max-wait; 0 = manual only
      backup-on-shutdown: true           # final backup on /stop (bounded ~12s)
    secrets:
      mode: strict                  # strict | raw
    ```
+
+   A commented reference of **every** option is extracted as
+   `config.template.yml` next to `mcgit.yml` — see
+   [secrets.local.yml workflow](#secretslocalyml-local-overrides) for keeping
+   tokens out of the committed config.
 
 3. **Provide a GitHub token**, either:
    - environment variable `MCGIT_GITHUB_TOKEN`, or
@@ -91,12 +102,14 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 
 | Command | Permission | Description |
 |---|---|---|
-| `/mcgit backup` | `mcgit.backup` | Save worlds (backends) → commit → push |
+| `/mcgit backup [path]` | `mcgit.backup` | Save worlds → commit → push; optional path scopes the commit |
 | `/mcgit commit [-m "msg"]` | `mcgit.backup` | Backup with a custom commit message |
 | `/mcgit status` | `mcgit.status` | Branch, HEAD, worktree state, remote |
 | `/mcgit log [n]` | `mcgit.status` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.status` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of uncommitted changes |
+| `/mcgit doctor` | `mcgit.doctor` | Repo health: `.git` size, >50 MB files, unpushed commits |
+| `/mcgit dashboard` | `mcgit.dashboard` | Tip-commit status of every configured network node |
 | `/mcgit tree tag <name>` | `mcgit.tag` | Create a named restore point at HEAD |
 | `/mcgit tree restore <ref>` | `mcgit.restore` | Extract a tag/commit/branch into `backups/restore-<ts>/` |
 | `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages, aliases and reschedule |
@@ -119,6 +132,69 @@ message — quoted multi-word or bare words both work:
 ```
 
 The message is secret-scrubbed before committing, exactly like file content.
+
+### Path-scoped backups
+
+`/mcgit backup <path>` commits only a subtree instead of the whole server —
+handy for snapshotting one plugin's config before a risky update:
+
+```
+/mcgit backup plugins/Essentials
+/mcgit backup server.properties
+```
+
+Paths are validated: they must exist under the server root, `..`/absolute
+traversal and `.git` internals are rejected, and tab-completion suggests
+real directories and files at every level (`plugins/` → `plugins/Essentials/`).
+World saving, secret scrubbing, and push behavior are unchanged.
+
+### Automatic backups (debounced)
+
+`git.auto-backup-mode` selects how scheduled backups fire:
+
+- **`debounced`** (default) — McGit polls the worktree every
+  `debounce-check-minutes` (default 5) and fires a backup only after changes
+  have been **stable for `debounce-settle-minutes`** (default 15). No empty
+  commits, no snapshots of half-written files. `auto-backup-interval-minutes`
+  acts as a **max-wait safety flush**: if changes keep appearing, a backup is
+  forced at most that long after the first change.
+- **`interval`** — the legacy fixed-period timer: a backup every
+  `auto-backup-interval-minutes` regardless of activity.
+
+No-op commits are always skipped (clean tree → no commit), and manual
+`/mcgit backup` / `commit` runs suppress a pending debounced backup so the
+same change is never committed twice. `auto-backup-interval-minutes: 0`
+disables automatic backups entirely in both modes.
+
+### Repository doctor
+
+`/mcgit doctor` audits repository health and prints a short report:
+
+- total `.git` directory size
+- tracked files **larger than 50 MB** — flagged with a warning when they
+  exceed GitHub's **100 MB** hard push limit
+- unpushed commits vs the `origin/<branch>` tracking ref (`unknown` — not
+  zero — when no upstream exists yet)
+
+### Network dashboard
+
+`/mcgit dashboard` shows the tip commit of every node in your shared
+single-repo layout (`servers/lobby`, `servers/survival`, …). The local
+server is always listed first; add the other nodes in `mcgit.yml`:
+
+```yaml
+dashboard:
+  nodes:
+    - name: "lobby"
+      branch: "servers/lobby"
+    - "servers/survival"        # plain string works — name is derived
+```
+
+Each line shows the node's last commit id, timestamp, and message. McGit
+attempts one best-effort `git fetch` first so remote tips are fresh, then
+falls back to local refs when offline. This is the `0.3.x` foundation —
+status fields (last backup time, dirty state, health) can be layered on
+top without changing the config shape.
 
 ### Command aliases
 
@@ -165,6 +241,8 @@ your permissions plugin on proxies):
 | `mcgit.backup` | `/mcgit backup`, `/mcgit commit` |
 | `mcgit.status` | `/mcgit status`, `log`, `last` |
 | `mcgit.diff` | `/mcgit diff` |
+| `mcgit.doctor` | `/mcgit doctor` |
+| `mcgit.dashboard` | `/mcgit dashboard` |
 | `mcgit.tag` | `/mcgit tree tag` |
 | `mcgit.restore` | `/mcgit tree restore` |
 | `mcgit.reload` | `/mcgit reload` |
@@ -219,7 +297,7 @@ Excluded by default (see the managed block in the generated `.gitignore`):
 - `world*/` — world data (huge, churn-heavy; use a real backup tool for worlds)
 - `plugins/**/*.jar` — plugin binaries
 - `logs/`, `cache/`, `crash-reports/`, `*.log`, `session.lock`
-- `token.local`, `config.local.yml`
+- `token.local`, `config.local.yml`, `secrets.local.yml`
 - `/*.jar` (server binaries), `libraries/`, `versions/`, `.paper/`,
   `forwarding.secret` (Velocity), `backups/` (restore output)
 
@@ -238,6 +316,31 @@ YAML, `.properties`, JSON, TOML, INI, etc. Extend detection with
 `secrets.mode: raw` commits file contents verbatim — only for private repos
 you fully trust. The GitHub token is **never** written into the repo
 either way (env var / `token.local` + in-memory credentials only).
+
+#### secrets.local.yml — local overrides
+
+`mcgit.yml` is meant to be committed and shared across your network, so keep
+machine-local or sensitive values in **`secrets.local.yml`** — a sibling of
+`mcgit.yml` in the plugin data folder (`plugins/McGit/`). It uses the same
+YAML shape and is **deep-merged over `mcgit.yml` at startup: every key it
+sets wins**, everything else is inherited. It is gitignored by default, so
+it can never be committed accidentally.
+
+```yaml
+# secrets.local.yml — gitignored, never commit
+repo:
+  url: "https://github.com/you/mcgit-backups.git"   # per-machine remote
+token:
+  file: "token.local"
+secrets:
+  extra-key-patterns: ["internal-hostname"]
+```
+
+Typical uses: a per-server `repo.url`, `token.env-var`/`token.file`
+overrides, or extra secret patterns that shouldn't live in the shared
+config. After editing either file run `/mcgit reload`. A commented reference
+of every option is also extracted once as `config.template.yml` next to
+`mcgit.yml` — it is never overwritten, so edit or delete it freely.
 
 ### Push rejection recovery
 

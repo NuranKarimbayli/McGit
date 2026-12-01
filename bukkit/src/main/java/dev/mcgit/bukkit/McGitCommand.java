@@ -3,8 +3,10 @@ package dev.mcgit.bukkit;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.CommitInfo;
+import dev.mcgit.core.DoctorFormatter;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.CommandHelp;
+import dev.mcgit.core.DashboardFormatter;
 import dev.mcgit.core.CommandRouter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
@@ -65,11 +67,15 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> tell(sender, line));
-            case BACKUP -> startBackup(sender, null);
-            case COMMIT -> startBackup(sender, route.message());
+            case BACKUP -> startBackup(sender, null, route.arg());
+            case COMMIT -> startBackup(sender, route.message(), null);
             case COMMIT_USAGE -> tell(sender, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
             case DIFF -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
+            case DOCTOR -> core.doctor().thenAccept(report -> reply(sender,
+                    String.join("\n", DoctorFormatter.lines(report, m()))));
+            case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
+                    String.join("\n", DashboardFormatter.lines(nodes, m()))));
             case TAG -> {
                 if (route.arg() == null) {
                     tell(sender, m().t("command.tag-usage"));
@@ -131,13 +137,13 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
-    /** Shared backup kickoff for {@code backup} and {@code commit -m}. */
-    private void startBackup(CommandSender sender, String message) {
+    /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
+    private void startBackup(CommandSender sender, String message, String path) {
         tell(sender, m().t("command.starting-backup"));
         McGitCore core = plugin.core();
-        CompletableFuture<BackupResult> future = message == null
-                ? core.backupNow()
-                : core.backupNow(BackupTrigger.MANUAL, message);
+        CompletableFuture<BackupResult> future = core.backupNow(
+                BackupTrigger.MANUAL, message,
+                path == null || path.isBlank() ? null : List.of(path));
         future.thenAccept(result -> reply(sender, describe(result, m())));
     }
 
@@ -254,6 +260,11 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                         return node == null || hasPermission(sender, node);
                     })
                     .toList();
+        }
+        // /mcgit backup <path> — filesystem completion under the server root.
+        if (args.length == 2 && args[0].equalsIgnoreCase("backup")
+                && hasPermission(sender, McGitPermissions.BACKUP)) {
+            return plugin.core().suggestPaths(args[1]);
         }
         return List.of();
     }

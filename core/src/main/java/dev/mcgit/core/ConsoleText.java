@@ -33,4 +33,25 @@ public final class ConsoleText {
         }
         return out.toString();
     }
+
+    /**
+     * Human-readable byte size for reports ({@code /mcgit doctor}):
+     * {@code 950 B}, {@code 12.4 KB}, {@code 3.1 MB}, {@code 1.20 GB}.
+     */
+    public static String bytes(long bytes) {
+        if (bytes < 0) {
+            return "?";
+        }
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        String[] units = {"KB", "MB", "GB", "TB"};
+        double v = bytes;
+        int unit = -1;
+        do {
+            v /= 1024.0;
+            unit++;
+        } while (v >= 1024.0 && unit < units.length - 1);
+        return String.format(java.util.Locale.ROOT, "%.1f %s", v, units[unit]);
+    }
 }

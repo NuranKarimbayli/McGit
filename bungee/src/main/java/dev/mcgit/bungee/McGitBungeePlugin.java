@@ -3,6 +3,7 @@ package dev.mcgit.bungee;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
+import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
@@ -30,6 +31,7 @@ public final class McGitBungeePlugin extends Plugin {
     private volatile McGitCore core;
     private Path serverRoot;
     private ScheduledTask autoBackupTask;
+    private DebouncedBackup debouncer;
     private DiscordNotifier discord;
     private UpdateChecker updates;
     private ScheduledTask updateTask;
@@ -73,13 +75,43 @@ public final class McGitBungeePlugin extends Plugin {
             autoBackupTask.cancel();
             autoBackupTask = null;
         }
-        int minutes = core.config().autoBackupIntervalMinutes;
+        debouncer = null;
+        McGitConfig cfg = core.config();
+        int minutes = cfg.autoBackupIntervalMinutes;
         if (minutes <= 0) {
             return;
         }
+        if (cfg.autoBackupMode == McGitConfig.AutoBackupMode.INTERVAL) {
+            autoBackupTask = getProxy().getScheduler().schedule(this,
+                    this::runScheduledBackup, minutes, minutes, TimeUnit.MINUTES);
+            getLogger().info("Auto-backup scheduled every " + minutes + " minute(s)");
+            return;
+        }
+        debouncer = new DebouncedBackup(cfg.debounceSettleMinutes, minutes);
         autoBackupTask = getProxy().getScheduler().schedule(this,
-                this::runScheduledBackup, minutes, minutes, TimeUnit.MINUTES);
-        getLogger().info("Auto-backup scheduled every " + minutes + " minute(s)");
+                this::runDebouncedCheck, cfg.debounceCheckMinutes,
+                cfg.debounceCheckMinutes, TimeUnit.MINUTES);
+        getLogger().info("Debounced auto-backup: check every " + cfg.debounceCheckMinutes
+                + " min, settle " + cfg.debounceSettleMinutes
+                + " min, max-wait " + minutes + " min");
+    }
+
+    /**
+     * One debounced poll; {@link DebouncedBackup#tick} runs on the git
+     * thread (changeSignature's completion thread) — backupNow() is safe
+     * from the scheduler thread on a proxy (no WorldSaver).
+     */
+    private void runDebouncedCheck() {
+        McGitCore c = core;
+        DebouncedBackup d = debouncer;
+        if (c == null || d == null) {
+            return;
+        }
+        c.changeSignature().thenAccept(sig -> {
+            if (d.tick(sig != null, sig, System.nanoTime())) {
+                runScheduledBackup();
+            }
+        });
     }
 
     private void runScheduledBackup() {
