@@ -1,0 +1,10 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+site:
+  title: McGit Documentation
+  structure:
+    - type: space
+      key: mcgit-docs
+      title: McGit Docs
+      path: docs
+      content:
+        directory: ./

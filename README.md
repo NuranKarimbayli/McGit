@@ -27,7 +27,8 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#commands">Commands</a> ·
   <a href="#configuration--safety">Configuration</a> ·
-  <a href="#languages--localization">Languages</a>
+  <a href="#languages--localization">Languages</a> ·
+  <a href="docs/README.md">Full docs (GitBook)</a>
 </p>
 
 ## Key features

@@ -1,0 +1,61 @@
+# Commands & aliases
+
+Every platform exposes the same `/mcgit` command tree. Commands run synchronously where safe and return quickly; heavy git work happens on McGit's background thread.
+
+## Command reference
+
+| Command | Permission | Description |
+| ------- | ---------- | ----------- |
+| `/mcgit backup [path]` | `mcgit.backup` | Commit pending changes now. With a path, commits only that file/directory. |
+| `/mcgit commit [-m] "message"` | `mcgit.backup` | Backup with a custom commit message (`-m "..."`, unquoted words, or a plain quoted string). Without `-m`, uses `git.commit-message`. |
+| `/mcgit status` | `mcgit.status` | Show branch, pending changes, last commit, push state. |
+| `/mcgit diff` | `mcgit.diff` | Dry-run preview of pending changes — added/removed line counts per file, secrets masked. Touches nothing. |
+| `/mcgit log [n]` | `mcgit.status` | Show the last `n` commits (default 10). |
+| `/mcgit last` | `mcgit.status` | Show the most recent commit details. |
+| `/mcgit tag <name>` | `mcgit.tag` | Create a lightweight recovery-point tag on HEAD. |
+| `/mcgit tree tag <name>` / `/mcgit tree restore <ref>` | `mcgit.tag` / `mcgit.restore` | Grouped form of tag/restore. Bare `/mcgit tree` shows group help. |
+| `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit into `backups/restore-<timestamp>/` — never overwrites live files. |
+| `/mcgit doctor` | `mcgit.doctor` | Repository health audit (see [Repository doctor](/guides/doctor.md)). |
+| `/mcgit dashboard` | `mcgit.dashboard` | Multi-server status (see [Multi-server dashboard](/guides/dashboard.md)). |
+| `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, language, BossBar and Discord config. |
+| `/mcgit help` | `mcgit.use` | Localized help text. |
+
+`/mcgit tag` and `/mcgit restore` still work as shorthands alongside the grouped `/mcgit tree …` form.
+
+## Aliases
+
+`/git` and `/mg` work out of the box on every platform. Customize or disable them in `mcgit.yml`:
+
+```yaml
+commands:
+  aliases: ["git", "mg", "backup"]   # [] disables all aliases; /mcgit always works
+```
+
+Names must match `[a-z0-9_-]`, max 16 chars, and can't be `mcgit`. All aliases share identical routing, permissions, and hierarchical tab-completion.
+
+## Tab completion
+
+Completion is hierarchical — it only suggests valid next tokens at each depth:
+
+* `/mcgit <TAB>` → top-level subcommands (permission-filtered).
+* `/mcgit tree <TAB>` → only `tag` / `restore`.
+* `/mcgit backup <TAB>` → real directories/files under the server root (multi-level).
+* Argument positions complete nothing.
+
+## Permissions
+
+| Node | Grants |
+| ---- | ------ |
+| `mcgit.use` | Run `/mcgit` at all |
+| `mcgit.backup` | `backup`, `commit` |
+| `mcgit.status` | `status`, `log`, `last` |
+| `mcgit.diff` | `diff` |
+| `mcgit.tag` | `tag`, `tree tag` |
+| `mcgit.restore` | `restore`, `tree restore` |
+| `mcgit.doctor` | `doctor` |
+| `mcgit.dashboard` | `dashboard` |
+| `mcgit.reload` | `reload` |
+| `mcgit.admin` | Implies all of the above |
+| `mcgit.update.notify` | Update-available notifications |
+
+On Bukkit these are declared in `plugin.yml` (`default: op`); on Velocity/BungeeCord the adapter checks `hasPermission` per node.

@@ -1,0 +1,38 @@
+# Platforms & compatibility
+
+McGit is a Gradle multi-module project: a shared `core` module plus one thin adapter per platform. All adapters expose the same `/mcgit` command surface and behavior — only platform-specific extras differ.
+
+## Compatibility matrix
+
+| Platform | Deploy target | Java | Minecraft | Extras |
+| -------- | ------------- | ---- | --------- | ------ |
+| **Core** | library | 17+ | — | shared logic: git, config, localization |
+| **Bukkit / Spigot / Paper / Purpur** | `plugins/` | 17+ | 1.20+ | BossBar progress, error sounds, world save, alias registration |
+| **Velocity** | `plugins/` | 17+ | proxy | MiniMessage replies, `PostLoginEvent` update notices |
+| **BungeeCord / Waterfall** | `plugins/` | 17+ | proxy | `TaskScheduler` replies, `PostLoginEvent` update notices |
+
+## Bukkit-family notes
+
+* `plugin.yml` declares `api-version: '1.20'` — the plugin cannot load on servers older than 1.20.
+* Custom command aliases (`/git`, `/mg`, your own) are registered through CraftBukkit's command map via reflection; on exotic forks that lack it, aliases degrade gracefully to `/mcgit` with a console warning.
+* BossBar progress and error sounds are Bukkit-only — proxies have no player sound/BossBar API and no-op safely.
+
+## Velocity notes
+
+* Built against `velocity-api:3.4.0`; runs on Velocity 3.4/3.5 with Java 17+. Velocity 4.x requires Java 25 — unsupported for now.
+* `org.slf4j` is intentionally not bundled/relocated — Velocity injects it.
+
+## BungeeCord notes
+
+* Uses the `bungeecord-api` from Maven Central; works on BungeeCord and Waterfall.
+* Ships a stub `net.md_5.bungee.event.EventHandler` annotation because the proxy's real class wins at runtime via parent-first delegation.
+
+## Data locations
+
+| Platform | Plugin data folder |
+| -------- | ------------------ |
+| Bukkit | `plugins/McGit/` |
+| Velocity | `plugins/mcgit/` |
+| BungeeCord | `plugins/McGit/` |
+
+Each contains `mcgit.yml`, `config.template.yml`, `languages/`, and (Bukkit) `bossbar.yml` + `discord.yml`.
