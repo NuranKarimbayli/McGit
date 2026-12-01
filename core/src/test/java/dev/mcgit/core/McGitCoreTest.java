@@ -226,7 +226,8 @@ class McGitCoreTest {
         seedScopedTree();
 
         for (String bad : List.of("../escape", "plugins/../../etc", ".git",
-                ".git/config", "does/not/exist", "")) {
+                ".git/config", "plugins/x/.git/config", "a/./b",
+                "weird*name", "C:/temp", "does/not/exist", "")) {
             BackupResult r = core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL,
                     null, List.of(bad)).get(10, TimeUnit.SECONDS);
             assertEquals(BackupResult.Status.FAILED, r.status(),
@@ -324,6 +325,31 @@ class McGitCoreTest {
     void dashboardEmptyBeforeFirstBackup() throws Exception {
         McGitCore core = startedCore(writeConfig(""));
         assertTrue(core.dashboard().get(10, TimeUnit.SECONDS).isEmpty());
+        core.close();
+    }
+
+    // ---- restore staging dir ----
+
+    /**
+     * Two restores inside the same second must not collide on the
+     * yyyyMMdd-HHmmss stamp — the second gets a -N suffix.
+     */
+    @Test
+    void restoreSameSecondGetsUniqueDirs() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        var r1 = core.restore("HEAD").get(10, TimeUnit.SECONDS);
+        var r2 = core.restore("HEAD").get(10, TimeUnit.SECONDS);
+        assertTrue(r1.ok(), r1.detail());
+        assertTrue(r2.ok(), r2.detail());
+        assertNotNull(r1.dir());
+        assertNotNull(r2.dir());
+        assertNotEquals(r1.dir(), r2.dir(),
+                "same-second restores must use distinct staging dirs");
+        assertTrue(Files.isDirectory(r1.dir()));
+        assertTrue(Files.isDirectory(r2.dir()));
         core.close();
     }
 }

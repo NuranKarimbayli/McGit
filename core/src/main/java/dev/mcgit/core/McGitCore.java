@@ -445,10 +445,24 @@ public final class McGitCore implements Closeable {
                     }
                     GitService git = gitService();
                     git.open(false, null);
-                    git.fetchRemote();
 
                     McGitConfig cfg = config;
                     String localBranch = cfg != null ? cfg.branch : null;
+                    // Fetch only the branches the dashboard will display —
+                    // avoids pulling every branch of a large shared repo.
+                    java.util.List<String> wanted = new java.util.ArrayList<>();
+                    if (localBranch != null) {
+                        wanted.add(localBranch);
+                    }
+                    if (cfg != null) {
+                        for (McGitConfig.DashboardNodeSpec spec : cfg.dashboardNodes) {
+                            if (!wanted.contains(spec.branch())) {
+                                wanted.add(spec.branch());
+                            }
+                        }
+                    }
+                    git.fetchRemote(wanted);
+
                     java.util.List<DashboardNode> nodes = new java.util.ArrayList<>();
                     if (localBranch != null) {
                         nodes.add(tipNode(localBranch, localBranch,
@@ -581,7 +595,14 @@ public final class McGitCore implements Closeable {
         }
         String stamp = java.time.LocalDateTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        Path target = serverRoot.resolve("backups").resolve("restore-" + stamp);
+        // Two restores within the same second would collide on the stamp —
+        // suffix until a free directory name is found.
+        Path stampTarget = serverRoot.resolve("backups").resolve("restore-" + stamp);
+        for (int i = 1; Files.exists(stampTarget); i++) {
+            stampTarget = serverRoot.resolve("backups")
+                    .resolve("restore-" + stamp + "-" + i);
+        }
+        Path finalTarget = stampTarget;
         try {
             return CompletableFuture.supplyAsync(() -> {
                 try {
@@ -590,7 +611,7 @@ public final class McGitCore implements Closeable {
                     }
                     GitService git = gitService();
                     git.open(false, null);
-                    return git.restoreTo(ref, target);
+                    return git.restoreTo(ref, finalTarget);
                 } catch (Exception e) {
                     logger.warn("Restore failed: " + e.getMessage());
                     return GitService.RestoreResult.fail(
@@ -621,15 +642,20 @@ public final class McGitCore implements Closeable {
             if (p.isEmpty() || p.equals(".") || p.startsWith("~")) {
                 return "invalid backup path '" + raw + "'";
             }
-            // Reject traversal and .git before touching the filesystem.
+            // Reject traversal, "." segments, .git at ANY depth, and git
+            // pathspec magic chars (* ? [ :) — JGit treats them as wildcards
+            // or pathspec syntax, which could stage unintended paths.
             for (String seg : p.split("/")) {
-                if (seg.equals("..") || seg.isEmpty()) {
+                if (seg.equals("..") || seg.equals(".") || seg.isEmpty()) {
                     return "invalid backup path '" + raw + "'";
                 }
+                if (seg.equalsIgnoreCase(".git")) {
+                    return "cannot back up '.git'";
+                }
             }
-            String first = p.split("/", 2)[0];
-            if (first.equals(".git") || p.equals(".git")) {
-                return "cannot back up '.git'";
+            if (p.indexOf('*') >= 0 || p.indexOf('?') >= 0
+                    || p.indexOf('[') >= 0 || p.indexOf(':') >= 0) {
+                return "invalid backup path '" + raw + "'";
             }
             Path resolved = root.resolve(p).normalize();
             if (!resolved.startsWith(root)) {

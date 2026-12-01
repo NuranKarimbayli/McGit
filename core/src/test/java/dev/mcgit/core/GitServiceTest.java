@@ -735,4 +735,209 @@ class GitServiceTest {
         assertEquals(tip.id(), remoteTip.id());
         git.close();
     }
+
+    // ---- scoped-commit isolation (v0.3.1 regressions) ----
+
+    /**
+     * Regression: a path-scoped commit must not leak out-of-scope worktree
+     * edits. applyScrub rebuilds blobs from CURRENT worktree bytes, so an
+     * unscoped scrub pass would silently commit unrelated changes.
+     */
+    @Test
+    void scopedCommitDoesNotLeakOutOfScopeScrubbedChanges() throws Exception {
+        Files.writeString(workDir.resolve("keep.yml"),
+                "password: s3cr3t\nversion: 1\n");
+        Files.createDirectories(workDir.resolve("dir"));
+        Files.writeString(workDir.resolve("dir/b.txt"), "b\n");
+
+        McGitConfig cfg = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, cfg);
+        SecretsScrubber scrubber = new SecretsScrubber(cfg);
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "main");
+        git.ensureBranch("main");
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("one", "A", "a@a", scrubber).outcome());
+
+        // Out-of-scope edit + in-scope edit.
+        Files.writeString(workDir.resolve("keep.yml"),
+                "password: s3cr3t\nversion: 2\n");
+        Files.writeString(workDir.resolve("dir/b.txt"), "b2\n");
+
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("two", "A", "a@a", scrubber, null,
+                        List.of("dir")).outcome());
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            var tree = repo.resolve("HEAD^{tree}");
+            // Out-of-scope file must still hold the OLD committed content —
+            // the worktree edit stays uncommitted.
+            try (var tw = TreeWalk.forPath(repo, "keep.yml", tree)) {
+                assertNotNull(tw);
+                byte[] b = repo.open(tw.getObjectId(0)).getBytes();
+                String committed = new String(b);
+                assertTrue(committed.contains("version: 1"),
+                        "scoped commit leaked out-of-scope change: " + committed);
+                assertFalse(committed.contains("version: 2"), committed);
+            }
+            try (var tw = TreeWalk.forPath(repo, "dir/b.txt", tree)) {
+                assertNotNull(tw);
+                byte[] b = repo.open(tw.getObjectId(0)).getBytes();
+                assertEquals("b2\n", new String(b));
+            }
+        }
+        git.close();
+    }
+
+    /**
+     * Regression: untrackIgnoredFiles must respect the commit scope too —
+     * a scoped backup must not remove out-of-scope index entries that
+     * became gitignored.
+     */
+    @Test
+    void scopedCommitDoesNotUntrackOutOfScopeIgnoredFiles() throws Exception {
+        Files.writeString(workDir.resolve("tracked.txt"), "keep me\n");
+        Files.createDirectories(workDir.resolve("dir"));
+        Files.writeString(workDir.resolve("dir/b.txt"), "b\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "main");
+        git.ensureBranch("main");
+        // Commit WITHOUT a .gitignore so tracked.txt enters the index.
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("one", "A", "a@a", null).outcome());
+
+        // Now tracked.txt becomes ignored; an in-scope change happens too.
+        Files.writeString(workDir.resolve(".gitignore"), "tracked.txt\n");
+        Files.writeString(workDir.resolve("dir/b.txt"), "b2\n");
+
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("two", "A", "a@a", null, null,
+                        List.of("dir")).outcome());
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            var tree = repo.resolve("HEAD^{tree}");
+            try (var tw = TreeWalk.forPath(repo, "tracked.txt", tree)) {
+                assertNotNull(tw, "out-of-scope ignored file was untracked "
+                        + "by a scoped commit");
+            }
+        }
+        // A FULL commit still untracks it — scope isolation, not removal.
+        git.commitAll("three", "A", "a@a", null);
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            var tree = repo.resolve("HEAD^{tree}");
+            try (var tw = TreeWalk.forPath(repo, "tracked.txt", tree)) {
+                assertNull(tw, "full commit should untrack ignored file");
+            }
+        }
+        git.close();
+    }
+
+    @Test
+    void inScopeMatchesDirectoryBoundaries() {
+        assertTrue(GitService.inScope("dir", null));
+        assertTrue(GitService.inScope("dir", List.of()));
+        assertTrue(GitService.inScope("plugins/x/config.yml",
+                List.of("plugins/x")));
+        assertTrue(GitService.inScope("plugins", List.of("plugins")));
+        assertFalse(GitService.inScope("plugins2/x", List.of("plugins")));
+        assertFalse(GitService.inScope("plugins", List.of("plugins/x")));
+        assertFalse(GitService.inScope("other.txt", List.of("dir")));
+    }
+
+    /** Doctor audit must not flag files that gitignore excludes. */
+    @Test
+    void largeFilesSkipsGitignoredFiles() throws Exception {
+        Files.writeString(workDir.resolve("visible.bin"), "1234567890");
+        Files.writeString(workDir.resolve("ignored.bin"), "1234567890");
+        Files.writeString(workDir.resolve(".gitignore"), "ignored.bin\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "main");
+        git.ensureBranch("main");
+
+        List<GitService.LargeFile> large = git.largeFiles(1, 50);
+        assertTrue(large.stream().anyMatch(f -> f.path().equals("visible.bin")));
+        assertFalse(large.stream().anyMatch(f -> f.path().equals("ignored.bin")),
+                "gitignored file must not be reported");
+        git.close();
+    }
+
+    /** Files beyond the diff cap are summarized, not read into memory. */
+    @Test
+    void diffPreviewSummarizesLargeNonScrubbedFiles() throws Exception {
+        Files.writeString(workDir.resolve("config.yml"), "a: 1\n");
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "main");
+        git.ensureBranch("main");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        git.commitAll("baseline", "A", "a@a", scrubber);
+
+        // >2MB non-scrub-eligible untracked file.
+        byte[] chunk = new byte[1024 * 1024];
+        java.util.Arrays.fill(chunk, (byte) 'x');
+        try (var out = Files.newOutputStream(workDir.resolve("huge.bin"))) {
+            for (int i = 0; i < 3; i++) {
+                out.write(chunk);
+            }
+        }
+
+        List<GitService.FileDiff> diffs = git.diffPreview(scrubber);
+        GitService.FileDiff huge = diffs.stream()
+                .filter(d -> d.path().equals("huge.bin")).findFirst().orElseThrow();
+        assertEquals(-1, huge.addedLines());
+        assertEquals(-1, huge.removedLines());
+        assertFalse(huge.binary());
+        git.close();
+    }
+
+    /** Dashboard fetch should retrieve only the listed branches. */
+    @Test
+    void fetchRemoteFetchesOnlyRequestedBranches() throws Exception {
+        Files.writeString(workDir.resolve("a.txt"), "a\n");
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/a");
+        git.ensureBranch("servers/a");
+        git.commitAll("A", "A", "a@a", null);
+
+        Files.writeString(workDir.resolve("b.txt"), "b\n");
+        git.ensureBranch("servers/b");
+        git.commitAll("B", "B", "b@b", null);
+
+        try (Git bare = Git.init().setBare(true).setDirectory(bareDir.toFile()).call()) {
+            // Push both branches to the bare remote.
+            assertTrue(git.push(bareDir.toUri().toString(), "servers/a",
+                    "u", "t").ok());
+            git.open(false, "servers/b");
+            assertTrue(git.push(bareDir.toUri().toString(), "servers/b",
+                    "u", "t").ok());
+        }
+
+        // Configure origin, wipe push-created tracking refs, fetch ONLY
+        // servers/a.
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            var cfg = repo.getConfig();
+            cfg.setString("remote", "origin", "url",
+                    bareDir.toUri().toString());
+            cfg.save();
+            for (String b : List.of("servers/a", "servers/b")) {
+                var u = repo.updateRef("refs/remotes/origin/" + b);
+                u.setForceUpdate(true);
+                u.delete();
+            }
+        }
+        assertTrue(git.fetchRemote(List.of("servers/a")));
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            assertNotNull(repo.findRef("refs/remotes/origin/servers/a"),
+                    "requested branch should be fetched");
+            assertNull(repo.findRef("refs/remotes/origin/servers/b"),
+                    "unrequested branch must not be fetched");
+        }
+        git.close();
+    }
 }

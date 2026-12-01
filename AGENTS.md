@@ -217,3 +217,20 @@ response with ready-to-paste SpigotMC texts:
   Both gitignored via IgnoreManager managed block.
 - Doctor/DashboardFormatter are core classes — adapters only join lines;
   add new report types the same way (formatter in core, keys in locales).
+
+## M11 additions (v0.3.1, audit fixes)
+
+- Scoped commits (`commitAll` pathspec) must keep EVERY index-mutating pass
+  scope-aware: `untrackIgnoredFiles` and `applyScrub` take the scope and use
+  `GitService.inScope` — applyScrub rebuilds blobs from worktree bytes, so
+  an unscoped pass leaks unrelated edits into a `/mcgit backup <path>`
+  commit (regression-tested).
+- `validateBackupPaths` rejects `.`/`..`/empty segments, `.git` at ANY
+  depth (case-insensitive), and git pathspec magic chars `* ? [ :`.
+- `fetchRemote(List<String> branches)` fetches only listed branches —
+  dashboard passes local+node branches. NOTE: JGit push creates
+  `refs/remotes/origin/*` tracking refs itself, so tests must delete them
+  before asserting fetch behavior.
+- Debounced tick callbacks capture the `DebouncedBackup` instance and
+  guard `debouncer == d` — a `/mcgit reload` mid-flight must not tick/fire
+  on the swapped core (all three adapters).

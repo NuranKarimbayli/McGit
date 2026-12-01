@@ -40,7 +40,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.3.0",
+        version = "0.3.1",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -141,7 +141,8 @@ public final class McGitVelocityPlugin {
             return;
         }
         c.changeSignature().thenAccept(sig -> {
-            if (d.tick(sig != null, sig, System.nanoTime())) {
+            // Guard against a stale debouncer across /mcgit reload.
+            if (debouncer == d && d.tick(sig != null, sig, System.nanoTime())) {
                 runScheduledBackup();
             }
         });

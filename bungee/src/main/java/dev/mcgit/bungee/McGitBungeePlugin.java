@@ -108,7 +108,8 @@ public final class McGitBungeePlugin extends Plugin {
             return;
         }
         c.changeSignature().thenAccept(sig -> {
-            if (d.tick(sig != null, sig, System.nanoTime())) {
+            // Guard against a stale debouncer across /mcgit reload.
+            if (debouncer == d && d.tick(sig != null, sig, System.nanoTime())) {
                 runScheduledBackup();
             }
         });

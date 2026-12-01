@@ -234,14 +234,14 @@ public final class GitService implements Closeable {
         stageAllWithRetry(pathPatterns);
 
         Repository repo = git.getRepository();
-        int untracked = untrackIgnoredFiles(repo);
+        int untracked = untrackIgnoredFiles(repo, pathPatterns);
         if (untracked > 0) {
             log.info("Untracked " + untracked + " file(s) now covered by .gitignore"
                     + " (kept on disk, removed from commits)");
         }
 
         if (scrubber != null && scrubber.isActive()) {
-            applyScrub(repo, scrubber);
+            applyScrub(repo, scrubber, pathPatterns);
         }
 
         ObjectId headTree = repo.resolve(Constants.HEAD + "^{tree}");
@@ -338,9 +338,11 @@ public final class GitService implements Closeable {
                     })
                     .filter(p -> {
                         // Must actually READ the file — Windows byte-range
-                        // locks fail on read, not on open.
+                        // locks fail on read, not on open. A small bounded
+                        // read is enough to trigger the lock check; reading
+                        // the whole file would allocate its full size.
                         try (InputStream in = Files.newInputStream(p)) {
-                            in.readAllBytes();
+                            in.read(new byte[8192]);
                             return false;
                         } catch (IOException e) {
                             return true;
@@ -386,7 +388,8 @@ public final class GitService implements Closeable {
      *
      * @return number of index entries removed
      */
-    private int untrackIgnoredFiles(Repository repo) throws IOException {
+    private int untrackIgnoredFiles(Repository repo, List<String> scope)
+            throws IOException {
         Path gitignore = workDir.resolve(".gitignore");
         if (!Files.isRegularFile(gitignore)) {
             return 0;
@@ -400,7 +403,8 @@ public final class GitService implements Closeable {
         List<String> toRemove = new ArrayList<>();
         for (int i = 0; i < dc.getEntryCount(); i++) {
             String path = dc.getEntry(i).getPathString();
-            if (isIgnored(node, path)) {
+            // Scoped commits must not touch index entries outside the scope.
+            if (inScope(path, scope) && isIgnored(node, path)) {
                 toRemove.add(path);
             }
         }
@@ -446,41 +450,67 @@ public final class GitService implements Closeable {
     }
 
     /**
+     * Whether an index/worktree path falls inside a commit scope. A
+     * {@code null}/empty scope matches everything; otherwise the path must
+     * equal a scope entry or sit beneath it as a directory.
+     */
+    static boolean inScope(String path, List<String> scope) {
+        if (scope == null || scope.isEmpty()) {
+            return true;
+        }
+        for (String p : scope) {
+            if (path.equals(p) || path.startsWith(p + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Rewrites staged blobs for secret-looking files with redacted content.
      * Operates purely on the git index — files on disk are never touched.
+     * With a non-empty {@code scope} only matching index entries are
+     * rewritten: scrubbing reads the <em>current worktree</em> file, so
+     * touching out-of-scope entries would leak unrelated worktree edits
+     * into a path-scoped commit.
      */
-    private void applyScrub(Repository repo, SecretsScrubber scrubber) throws IOException {
+    private void applyScrub(Repository repo, SecretsScrubber scrubber,
+                            List<String> scope) throws IOException {
         DirCache dc = repo.lockDirCache();
         try {
             boolean dirty = false;
-            for (int i = 0; i < dc.getEntryCount(); i++) {
-                DirCacheEntry entry = dc.getEntry(i);
-                String path = entry.getPathString();
-                if (!scrubber.appliesTo(path)) {
-                    continue;
-                }
-                Path file = workDir.resolve(path);
-                if (!Files.isRegularFile(file)) {
-                    continue;
-                }
-                byte[] original;
-                try {
-                    original = readWithRetry(file);
-                } catch (IOException e) {
-                    throw new IOException("Cannot read " + path
-                            + " for secret scrubbing — file may be locked"
-                            + " by another process: " + e.getMessage(), e);
-                }
-                byte[] scrubbed = scrubber.scrub(path, original);
-                if (scrubbed == original) {
-                    continue;
-                }
-                try (ObjectInserter inserter = repo.newObjectInserter()) {
+            // One inserter for the whole pass — a fresh one per file meant a
+            // separate flush per secret file.
+            try (ObjectInserter inserter = repo.newObjectInserter()) {
+                for (int i = 0; i < dc.getEntryCount(); i++) {
+                    DirCacheEntry entry = dc.getEntry(i);
+                    String path = entry.getPathString();
+                    if (!inScope(path, scope) || !scrubber.appliesTo(path)) {
+                        continue;
+                    }
+                    Path file = workDir.resolve(path);
+                    if (!Files.isRegularFile(file)) {
+                        continue;
+                    }
+                    byte[] original;
+                    try {
+                        original = readWithRetry(file);
+                    } catch (IOException e) {
+                        throw new IOException("Cannot read " + path
+                                + " for secret scrubbing — file may be locked"
+                                + " by another process: " + e.getMessage(), e);
+                    }
+                    byte[] scrubbed = scrubber.scrub(path, original);
+                    if (scrubbed == original) {
+                        continue;
+                    }
                     ObjectId blobId = inserter.insert(Constants.OBJ_BLOB, scrubbed);
-                    inserter.flush();
                     entry.setObjectId(blobId);
+                    dirty = true;
                 }
-                dirty = true;
+                if (dirty) {
+                    inserter.flush();
+                }
             }
             if (dirty) {
                 dc.write();
@@ -695,10 +725,26 @@ public final class GitService implements Closeable {
             String path = e.getKey();
             ChangeKind kind = e.getValue();
 
-            byte[] oldBytes = headBlob(repo, headTree, path);
             Path file = workDir.resolve(path);
+            boolean scrubEligible = scrubber != null && scrubber.appliesTo(path);
+            long worktreeSize = -1;
+            if (Files.isRegularFile(file)) {
+                try {
+                    worktreeSize = Files.size(file);
+                } catch (IOException ignored) {
+                }
+            }
+            // Large files that scrubbing can't touch are summarized without
+            // reading them at all — git status already proved they changed,
+            // and the old==new check can only differ via redaction anyway.
+            if (worktreeSize > DIFF_MAX_BYTES && !scrubEligible) {
+                diffs.add(new FileDiff(path, kind, -1, -1, false));
+                continue;
+            }
+
+            byte[] oldBytes = headBlob(repo, headTree, path);
             byte[] newBytes = Files.isRegularFile(file) ? readWithRetry(file) : new byte[0];
-            if (scrubber != null && scrubber.appliesTo(path)) {
+            if (scrubEligible) {
                 newBytes = scrubber.scrub(path, newBytes);
             }
             // Redaction-only difference → backup would see nothing to commit.
@@ -908,21 +954,38 @@ public final class GitService implements Closeable {
 
     /**
      * Single best-effort fetch of {@code origin} to refresh remote-tracking
-     * refs (used by {@code /mcgit dashboard}). Returns false when no remote is
-     * configured or the fetch fails — callers fall back to local refs.
+     * refs (used by {@code /mcgit dashboard}). When {@code branches} is
+     * non-empty only those branches are fetched — much cheaper on large
+     * shared repos than the configured {@code +refs/heads/*} refspec.
+     * Returns false when no remote is configured or the fetch fails —
+     * callers fall back to local refs.
      */
-    public boolean fetchRemote() {
+    public boolean fetchRemote(List<String> branches) {
         try {
             Repository repo = git.getRepository();
             if (repo.getConfig().getString("remote", "origin", "url") == null) {
                 return false;
             }
-            git.fetch().setRemote("origin").call();
+            var fetch = git.fetch().setRemote("origin");
+            if (branches != null && !branches.isEmpty()) {
+                List<RefSpec> specs = new ArrayList<>();
+                for (String b : branches) {
+                    specs.add(new RefSpec("+refs/heads/" + b
+                            + ":refs/remotes/origin/" + b));
+                }
+                fetch.setRefSpecs(specs);
+            }
+            fetch.call();
             return true;
         } catch (Exception e) {
             log.warn("Remote fetch failed: " + e.getMessage());
             return false;
         }
+    }
+
+    /** Fetches every configured refspec (legacy behavior). */
+    public boolean fetchRemote() {
+        return fetchRemote(null);
     }
 
     /**
@@ -1076,6 +1139,10 @@ public final class GitService implements Closeable {
      * up in the repository.
      */
     public List<LargeFile> largeFiles(long minBytes, int limit) {
+        // Only report files that could actually reach the repository —
+        // gitignored files (plugin jars, logs, token files, …) can never be
+        // pushed, so flagging them would be a false positive.
+        IgnoreNode ignore = loadIgnoreNode();
         List<LargeFile> found = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(workDir)) {
             walk.filter(Files::isRegularFile)
@@ -1088,6 +1155,8 @@ public final class GitService implements Closeable {
                         }
                         return true;
                     })
+                    .filter(p -> ignore == null || !isIgnored(ignore,
+                            workDir.relativize(p).toString().replace('\\', '/')))
                     .forEach(p -> {
                         try {
                             long size = Files.size(p);
@@ -1104,6 +1173,31 @@ public final class GitService implements Closeable {
         }
         found.sort(Comparator.comparingLong(LargeFile::sizeBytes).reversed());
         return found.size() > limit ? found.subList(0, limit) : found;
+    }
+
+    /** Parses {@code .gitignore} (+ {@code .git/info/exclude}) for the doctor audit. */
+    private IgnoreNode loadIgnoreNode() {
+        List<Path> files = new ArrayList<>();
+        Path gitignore = workDir.resolve(".gitignore");
+        if (Files.isRegularFile(gitignore)) {
+            files.add(gitignore);
+        }
+        Path exclude = workDir.resolve(".git").resolve("info").resolve("exclude");
+        if (Files.isRegularFile(exclude)) {
+            files.add(exclude);
+        }
+        if (files.isEmpty()) {
+            return null;
+        }
+        IgnoreNode node = new IgnoreNode();
+        for (Path f : files) {
+            try (InputStream in = Files.newInputStream(f)) {
+                node.parse(in);
+            } catch (IOException e) {
+                log.debug("Could not parse " + f.getFileName() + ": " + e.getMessage());
+            }
+        }
+        return node;
     }
 
     /**

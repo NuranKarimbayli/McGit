@@ -264,7 +264,8 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
         // /mcgit backup <path> — filesystem completion under the server root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(sender, McGitPermissions.BACKUP)) {
-            return plugin.core().suggestPaths(args[1]);
+            McGitCore c = plugin.core();
+            return c == null ? List.of() : c.suggestPaths(args[1]);
         }
         return List.of();
     }

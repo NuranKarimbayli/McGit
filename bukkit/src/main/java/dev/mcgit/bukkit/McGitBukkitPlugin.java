@@ -46,7 +46,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private BukkitTask updateTask;
     private volatile Messages messages = Messages.empty();
     private McGitCommand executor;
-    private final List<String> registeredAliases = new ArrayList<>();
+    /** Alias name → the Command instance we registered (for safe removal). */
+    private final Map<String, Command> registeredAliases = new java.util.LinkedHashMap<>();
 
     @Override
     public void onEnable() {
@@ -132,7 +133,9 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             return;
         }
         c.changeSignature().thenAccept(sig -> {
-            if (d.tick(sig != null, sig, System.nanoTime())) {
+            // Guard against a stale debouncer: /mcgit reload swaps the
+            // instance — an in-flight callback must not fire on the new core.
+            if (debouncer == d && d.tick(sig != null, sig, System.nanoTime())) {
                 Bukkit.getScheduler().runTask(this, this::runScheduledBackup);
             }
         });
@@ -350,16 +353,21 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                 };
                 cmd.setPermission("mcgit.use");
                 register.invoke(map, "mcgit", cmd);
-                registeredAliases.add(alias);
+                registeredAliases.put(alias, cmd);
             }
-            getLogger().info("Command aliases registered: /" + String.join(", /", aliases));
+            getLogger().info("Command aliases registered: /" + String.join(", /", registeredAliases.keySet()));
         } catch (Exception e) {
             getLogger().warning("Could not register command aliases ("
                     + String.join(", ", aliases) + "): " + e.getMessage());
         }
     }
 
-    /** Removes alias commands previously registered via {@link #syncAliases()}. */
+    /**
+     * Removes alias commands previously registered via {@link #syncAliases()}.
+     * Only entries that still point at OUR Command instance are removed —
+     * if another plugin later claimed the same label we must not delete
+     * their mapping.
+     */
     @SuppressWarnings("unchecked")
     private void unregisterAliases() {
         if (registeredAliases.isEmpty()) {
@@ -373,9 +381,14 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             Method getKnown = map.getClass().getMethod("getKnownCommands");
             getKnown.setAccessible(true);
             Map<String, Command> known = (Map<String, Command>) getKnown.invoke(map);
-            for (String alias : registeredAliases) {
-                known.remove(alias);
-                known.remove("mcgit:" + alias);
+            for (Map.Entry<String, Command> e : registeredAliases.entrySet()) {
+                String alias = e.getKey();
+                if (known.get(alias) == e.getValue()) {
+                    known.remove(alias);
+                }
+                if (known.get("mcgit:" + alias) == e.getValue()) {
+                    known.remove("mcgit:" + alias);
+                }
             }
         } catch (Exception e) {
             getLogger().fine("Alias unregister skipped: " + e.getMessage());

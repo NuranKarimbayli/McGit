@@ -30,7 +30,9 @@ public final class Messages {
     public String t(String key, String... placeholders) {
         String s = t(key);
         for (int i = 0; i + 1 < placeholders.length; i += 2) {
-            s = s.replace("{" + placeholders[i] + "}", placeholders[i + 1]);
+            // Null placeholder values become "" — String.replace would NPE.
+            s = s.replace("{" + placeholders[i] + "}",
+                    placeholders[i + 1] == null ? "" : placeholders[i + 1]);
         }
         return s;
     }
