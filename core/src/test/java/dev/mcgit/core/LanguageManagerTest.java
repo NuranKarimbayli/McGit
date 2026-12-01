@@ -90,8 +90,8 @@ class LanguageManagerTest {
         Messages m = lm.load("tr_tr", QUIET);
         assertEquals("TR: kapali", m.t("command.not-running"));
         // Missing key → en_us value, never null/raw key.
-        assertEquals("&7Usage: &f/mcgit <backup|status|log|last|diff|reload>",
-                m.t("command.usage"));
+        assertEquals("&cUnknown command &f'bogus'&c. Type &e/mcgit help&c for the command list.",
+                m.t("command.unknown-subcommand", "sub", "bogus"));
     }
 
     @Test

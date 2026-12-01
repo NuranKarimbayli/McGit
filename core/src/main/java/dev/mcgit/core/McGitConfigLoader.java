@@ -73,6 +73,22 @@ public final class McGitConfigLoader {
         b.updateNotifyPlayers(bool(update, "notify-players", true));
         b.updateNotifyOnJoin(bool(update, "notify-on-join", true));
 
+        Map<String, Object> commands = section(root, "commands");
+        if (commands.containsKey("aliases")) {
+            // Explicit list replaces the defaults (git, mg); [] disables all.
+            List<String> aliases = new java.util.ArrayList<>();
+            for (Object a : list(commands, "aliases")) {
+                aliases.add(String.valueOf(a));
+            }
+            b.commandAliases(aliases);
+        }
+
+        Map<String, Object> errors = section(root, "errors");
+        b.errorSoundEnabled(bool(errors, "sound-enabled", true));
+        b.errorSound(normalizeSound(str(errors, "sound", "ENTITY_VILLAGER_NO")));
+        b.errorSoundVolume((float) doubleVal(errors, "volume", 1.0));
+        b.errorSoundPitch((float) doubleVal(errors, "pitch", 1.0));
+
         Map<String, Object> secrets = section(root, "secrets");
         String mode = str(secrets, "mode", "strict");
         try {
@@ -134,6 +150,29 @@ public final class McGitConfigLoader {
         return v instanceof List ? (List<?>) v : List.of();
     }
 
+    private static double doubleVal(Map<String, Object> map, String key, double def) {
+        Object v = map.get(key);
+        if (v instanceof Number) return ((Number) v).doubleValue();
+        if (v instanceof String) {
+            try {
+                return Double.parseDouble(((String) v).trim());
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
+        }
+        return def;
+    }
+
+    /** Uppercases and snake_cases a Bukkit Sound name; blank → default. */
+    static String normalizeSound(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "ENTITY_VILLAGER_NO";
+        }
+        String s = raw.trim().toUpperCase(java.util.Locale.ROOT)
+                .replace('-', '_').replace(' ', '_');
+        return s.isEmpty() ? "ENTITY_VILLAGER_NO" : s;
+    }
+
     /** Writes a commented default mcgit.yml. */
     public static void writeDefault(Path configFile) throws IOException {
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
@@ -185,6 +224,21 @@ public final class McGitConfigLoader {
                   # Resolution order: env var first, then this file (gitignored, never committed).
                   env-var: "MCGIT_GITHUB_TOKEN"
                   file: "token.local"
+
+                commands:
+                  # Extra aliases for /mcgit — /git and /mg work out of the box.
+                  # Replace the whole list to customize ([] disables all aliases;
+                  # /mcgit itself always works). Names: a-z 0-9 _ - (max 16 chars).
+                  aliases: ["git", "mg"]
+
+                errors:
+                  # Play a sound when a player enters an unknown/invalid command.
+                  # Bukkit/Paper only — proxies have no player sound API (no-op).
+                  sound-enabled: true
+                  # Bukkit Sound enum name (ENTITY_VILLAGER_NO, BLOCK_NOTE_BLOCK_BASS, ...).
+                  sound: "ENTITY_VILLAGER_NO"
+                  volume: 1.0
+                  pitch: 1.0
 
                 update-check:
                   # Periodically check GitHub Releases for a newer McGit and notify

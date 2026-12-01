@@ -108,9 +108,43 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
-| `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages and reschedule |
+| `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages, aliases and reschedule |
+| `/mcgit help` | `mcgit.use` | List all commands with descriptions |
 
 Backends save all worlds before committing; proxies skip that step entirely.
+
+### Command aliases
+
+`/mcgit` also answers to `/git` and `/mg` by default. The alias list is fully
+configurable in `mcgit.yml` — replace it to rename, disable, or add aliases
+(applied on `/mcgit reload`):
+
+```yaml
+commands:
+  aliases: ["git", "mg"]   # [] disables all aliases; /mcgit always works
+```
+
+Alias names are lowercased and limited to `a-z 0-9 _ -` (max 16 chars);
+invalid entries are ignored. Aliases that collide with an existing command
+are skipped with a console warning.
+
+### Help & invalid commands
+
+`/mcgit help` (or bare `/mcgit`) prints a readable list of every subcommand
+with a one-line description — localized via `languages/`. An unknown
+subcommand replies with a clean `Unknown command 'x'` message pointing to
+`/mcgit help` instead of a usage wall, and — on Bukkit/Paper — plays the
+configured error sound to the player:
+
+```yaml
+errors:
+  sound-enabled: true
+  sound: "ENTITY_VILLAGER_NO"   # any Bukkit Sound enum name
+  volume: 1.0
+  pitch: 1.0
+```
+
+Proxies have no player sound API, so the sound is a safe no-op there.
 
 ### Permissions
 

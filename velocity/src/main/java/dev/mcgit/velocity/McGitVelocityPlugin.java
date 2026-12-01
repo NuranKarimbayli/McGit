@@ -38,7 +38,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.14",
+        version = "0.2.15",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -55,6 +55,8 @@ public final class McGitVelocityPlugin {
     private UpdateChecker updates;
     private ScheduledTask updateTask;
     private volatile Messages messages = Messages.empty();
+    private McGitVelocityCommand command;
+    private final java.util.List<String> registeredAliases = new java.util.ArrayList<>();
 
     @Inject
     public McGitVelocityPlugin(ProxyServer proxy, Logger logger,
@@ -78,9 +80,11 @@ public final class McGitVelocityPlugin {
             return;
         }
 
+        command = new McGitVelocityCommand(this);
         proxy.getCommandManager().register(
                 proxy.getCommandManager().metaBuilder("mcgit").plugin(this).build(),
-                new McGitVelocityCommand(this));
+                command);
+        syncAliases();
 
         scheduleAutoBackup();
         startDiscord();
@@ -182,6 +186,39 @@ public final class McGitVelocityPlugin {
         startDiscord();
         startUpdateChecker();
         reloadMessages();
+        syncAliases(); // re-registers aliases after config reload
+    }
+
+    /**
+     * Registers the configured {@code commands.aliases} (/git, /mg, custom)
+     * as extra Velocity commands. Aliases that collide with existing
+     * commands are skipped with a warning; {@code /mcgit} itself is
+     * unaffected.
+     */
+    private void syncAliases() {
+        for (String alias : registeredAliases) {
+            proxy.getCommandManager().unregister(alias);
+        }
+        registeredAliases.clear();
+        McGitCore c = core;
+        if (c == null || command == null) {
+            return;
+        }
+        for (String alias : c.config().commandAliases) {
+            try {
+                proxy.getCommandManager().register(
+                        proxy.getCommandManager().metaBuilder(alias)
+                                .plugin(this).build(),
+                        command);
+                registeredAliases.add(alias);
+            } catch (IllegalArgumentException e) {
+                logger.warn("Command alias /{} is already taken — skipped", alias);
+            }
+        }
+        if (!registeredAliases.isEmpty()) {
+            logger.info("Command aliases registered: /{}",
+                    String.join(", /", registeredAliases));
+        }
     }
 
     /**

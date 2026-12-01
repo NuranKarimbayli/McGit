@@ -3,6 +3,7 @@ package dev.mcgit.bungee;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
+import dev.mcgit.core.CommandHelp;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
@@ -31,7 +32,12 @@ final class McGitBungeeCommand extends Command {
     private final McGitBungeePlugin plugin;
 
     McGitBungeeCommand(McGitBungeePlugin plugin) {
-        super("mcgit");
+        this(plugin, "mcgit");
+    }
+
+    /** Alias instance registered under a different command name. */
+    McGitBungeeCommand(McGitBungeePlugin plugin, String name) {
+        super(name, "mcgit.use");
         this.plugin = plugin;
     }
 
@@ -92,7 +98,8 @@ final class McGitBungeeCommand extends Command {
                             e.getMessage() != null ? e.getMessage() : "unknown"));
                 }
             }
-            default -> msg(sender, m().t("command.usage"));
+            case "help" -> CommandHelp.lines(m()).forEach(line -> msg(sender, line));
+            default -> msg(sender, m().t("command.unknown-subcommand", "sub", args[0]));
         }
     }
 

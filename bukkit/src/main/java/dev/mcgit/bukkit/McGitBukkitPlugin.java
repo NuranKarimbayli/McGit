@@ -13,13 +13,19 @@ import dev.mcgit.core.UpdateChecker;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.World;
+import org.bukkit.command.Command;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.Sound;
 
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Spigot/Paper adapter for McGit. The plugin data folder is
@@ -36,6 +42,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private UpdateChecker updates;
     private BukkitTask updateTask;
     private volatile Messages messages = Messages.empty();
+    private McGitCommand executor;
+    private final List<String> registeredAliases = new ArrayList<>();
 
     @Override
     public void onEnable() {
@@ -53,15 +61,16 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             return;
         }
 
-        McGitCommand command = new McGitCommand(this);
+        executor = new McGitCommand(this);
         PluginCommand mcgit = getCommand("mcgit");
         if (mcgit == null) {
             getLogger().severe("mcgit command missing from plugin.yml");
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
-        mcgit.setExecutor(command);
-        mcgit.setTabCompleter(command);
+        mcgit.setExecutor(executor);
+        mcgit.setTabCompleter(executor);
+        syncAliases();
 
         reloadMessages();
         scheduleAutoBackup();
@@ -138,6 +147,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             updates.close();
             updates = null;
         }
+        unregisterAliases();
     }
 
     /** Persists all worlds and player data; runs on the main thread. */
@@ -158,6 +168,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         core.setWorldSaver(this::saveAllWorlds);
         core.start();
         reloadMessages();
+        syncAliases(); // re-registers /git, /mg, ... after config reload
         scheduleAutoBackup(); // cancels any previous timer before re-registering
         startBossBar();
         startDiscord();
@@ -258,6 +269,103 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                     || player.hasPermission(McGitPermissions.ADMIN)) {
                 player.sendMessage(ChatColor.translateAlternateColorCodes('&', message));
+            }
+        }
+    }
+
+    /**
+     * Registers the configured {@code commands.aliases} (/git, /mg, custom)
+     * on the server's CommandMap. Bukkit has no public API for runtime
+     * command registration, so this goes through CraftBukkit internals via
+     * reflection — a graceful no-op with a warning on forks where it fails.
+     * Must run on the main thread.
+     */
+    private void syncAliases() {
+        unregisterAliases();
+        McGitCore c = core;
+        if (c == null || executor == null) {
+            return;
+        }
+        List<String> aliases = c.config().commandAliases;
+        if (aliases.isEmpty()) {
+            return;
+        }
+        try {
+            Object server = Bukkit.getServer();
+            Method getMap = server.getClass().getMethod("getCommandMap");
+            getMap.setAccessible(true);
+            Object map = getMap.invoke(server);
+            Method register = map.getClass().getMethod("register", String.class, Command.class);
+            register.setAccessible(true);
+            for (String alias : aliases) {
+                Command cmd = new Command(alias) {
+                    @Override
+                    public boolean execute(org.bukkit.command.CommandSender sender,
+                                           String label, String[] args) {
+                        return executor.onCommand(sender, this, label, args);
+                    }
+                };
+                cmd.setPermission("mcgit.use");
+                register.invoke(map, "mcgit", cmd);
+                registeredAliases.add(alias);
+            }
+            getLogger().info("Command aliases registered: /" + String.join(", /", aliases));
+        } catch (Exception e) {
+            getLogger().warning("Could not register command aliases ("
+                    + String.join(", ", aliases) + "): " + e.getMessage());
+        }
+    }
+
+    /** Removes alias commands previously registered via {@link #syncAliases()}. */
+    @SuppressWarnings("unchecked")
+    private void unregisterAliases() {
+        if (registeredAliases.isEmpty()) {
+            return;
+        }
+        try {
+            Object server = Bukkit.getServer();
+            Method getMap = server.getClass().getMethod("getCommandMap");
+            getMap.setAccessible(true);
+            Object map = getMap.invoke(server);
+            Method getKnown = map.getClass().getMethod("getKnownCommands");
+            getKnown.setAccessible(true);
+            Map<String, Command> known = (Map<String, Command>) getKnown.invoke(map);
+            for (String alias : registeredAliases) {
+                known.remove(alias);
+                known.remove("mcgit:" + alias);
+            }
+        } catch (Exception e) {
+            getLogger().fine("Alias unregister skipped: " + e.getMessage());
+        } finally {
+            registeredAliases.clear();
+        }
+    }
+
+    /**
+     * Plays the configured error sound for a player sender (Bukkit/Paper
+     * only). Proxies have no sound API and never call this. Invalid sound
+     * names fall back to {@code ENTITY_VILLAGER_NO}.
+     */
+    void playErrorSound(org.bukkit.command.CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            return;
+        }
+        McGitCore c = core;
+        if (c == null) {
+            return;
+        }
+        McGitConfig cfg = c.config();
+        if (!cfg.errorSoundEnabled) {
+            return;
+        }
+        try {
+            player.playSound(player.getLocation(), Sound.valueOf(cfg.errorSound),
+                    cfg.errorSoundVolume, cfg.errorSoundPitch);
+        } catch (IllegalArgumentException e) {
+            try {
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO,
+                        cfg.errorSoundVolume, cfg.errorSoundPitch);
+            } catch (Throwable ignored) {
             }
         }
     }

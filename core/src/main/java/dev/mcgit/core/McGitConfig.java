@@ -40,6 +40,16 @@ public final class McGitConfig {
     /** Tell permitted players about a pending update when they join. */
     public final boolean updateNotifyOnJoin;
 
+    /** Extra command aliases beyond {@code /mcgit} (e.g. {@code git}, {@code mg}). */
+    public final List<String> commandAliases;
+
+    /** Play a sound when a player enters an unknown/invalid subcommand. */
+    public final boolean errorSoundEnabled;
+    /** Bukkit {@code Sound} enum name (normalized: upper snake_case). */
+    public final String errorSound;
+    public final float errorSoundVolume;
+    public final float errorSoundPitch;
+
     public final SecretsMode secretsMode;
     /** Extra regex fragments matched against config keys, in addition to built-ins. */
     public final List<String> extraSecretKeyPatterns;
@@ -66,6 +76,11 @@ public final class McGitConfig {
         this.updateCheckIntervalHours = b.updateCheckIntervalHours;
         this.updateNotifyPlayers = b.updateNotifyPlayers;
         this.updateNotifyOnJoin = b.updateNotifyOnJoin;
+        this.commandAliases = List.copyOf(b.commandAliases);
+        this.errorSoundEnabled = b.errorSoundEnabled;
+        this.errorSound = b.errorSound;
+        this.errorSoundVolume = b.errorSoundVolume;
+        this.errorSoundPitch = b.errorSoundPitch;
         this.secretsMode = b.secretsMode;
         this.extraSecretKeyPatterns = List.copyOf(b.extraSecretKeyPatterns);
         this.trackWorlds = b.trackWorlds;
@@ -102,6 +117,11 @@ public final class McGitConfig {
         private int updateCheckIntervalHours = 24;
         private boolean updateNotifyPlayers = true;
         private boolean updateNotifyOnJoin = true;
+        private final List<String> commandAliases = new ArrayList<>(List.of("git", "mg"));
+        private boolean errorSoundEnabled = true;
+        private String errorSound = "ENTITY_VILLAGER_NO";
+        private float errorSoundVolume = 1.0f;
+        private float errorSoundPitch = 1.0f;
         private SecretsMode secretsMode = SecretsMode.STRICT;
         private final List<String> extraSecretKeyPatterns = new ArrayList<>();
         private boolean trackWorlds = false;
@@ -124,6 +144,28 @@ public final class McGitConfig {
         public Builder updateCheckIntervalHours(int v) { this.updateCheckIntervalHours = v; return this; }
         public Builder updateNotifyPlayers(boolean v) { this.updateNotifyPlayers = v; return this; }
         public Builder updateNotifyOnJoin(boolean v) { this.updateNotifyOnJoin = v; return this; }
+        /** Replaces the alias list (used when mcgit.yml explicitly sets aliases). */
+        public Builder commandAliases(List<String> aliases) {
+            commandAliases.clear();
+            if (aliases != null) {
+                for (String a : aliases) {
+                    addCommandAlias(a);
+                }
+            }
+            return this;
+        }
+        /** Adds an alias; sanitized via {@link #sanitizeAlias}. */
+        public Builder addCommandAlias(String v) {
+            String a = sanitizeAlias(v);
+            if (a != null && !commandAliases.contains(a)) {
+                commandAliases.add(a);
+            }
+            return this;
+        }
+        public Builder errorSoundEnabled(boolean v) { this.errorSoundEnabled = v; return this; }
+        public Builder errorSound(String v) { this.errorSound = v; return this; }
+        public Builder errorSoundVolume(float v) { this.errorSoundVolume = v; return this; }
+        public Builder errorSoundPitch(float v) { this.errorSoundPitch = v; return this; }
         public Builder secretsMode(SecretsMode v) { this.secretsMode = v; return this; }
         public Builder addSecretKeyPattern(String v) { this.extraSecretKeyPatterns.add(v); return this; }
         public Builder trackWorlds(boolean v) { this.trackWorlds = v; return this; }
@@ -133,5 +175,28 @@ public final class McGitConfig {
         public Builder tokenFile(String v) { this.tokenFile = v; return this; }
 
         public McGitConfig build() { return new McGitConfig(this); }
+
+        /**
+         * Normalizes a raw alias: lowercase, {@code [a-z0-9_-]} only, 1–16
+         * chars, never {@code mcgit} itself. Returns null when unusable.
+         */
+        static String sanitizeAlias(String raw) {
+            if (raw == null) {
+                return null;
+            }
+            String a = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            if (a.isEmpty() || a.length() > 16 || a.equals("mcgit")) {
+                return null;
+            }
+            for (int i = 0; i < a.length(); i++) {
+                char c = a.charAt(i);
+                boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                        || c == '_' || c == '-';
+                if (!ok) {
+                    return null;
+                }
+            }
+            return a;
+        }
     }
 }

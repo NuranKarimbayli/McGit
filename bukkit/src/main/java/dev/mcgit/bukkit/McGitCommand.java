@@ -3,6 +3,7 @@ package dev.mcgit.bukkit;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
+import dev.mcgit.core.CommandHelp;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
@@ -32,8 +33,7 @@ import java.util.concurrent.CompletableFuture;
  */
 final class McGitCommand implements CommandExecutor, TabCompleter {
 
-    private static final List<String> SUBCOMMANDS =
-            List.of("backup", "status", "log", "last", "diff", "reload", "help");
+    private static final List<String> SUBCOMMANDS = CommandHelp.SUBCOMMANDS;
 
     private final McGitBukkitPlugin plugin;
 
@@ -99,7 +99,11 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                             e.getMessage() != null ? e.getMessage() : "unknown"));
                 }
             }
-            default -> usage(sender);
+            case "help" -> CommandHelp.lines(m()).forEach(line -> tell(sender, line));
+            default -> {
+                tell(sender, m().t("command.unknown-subcommand", "sub", args[0]));
+                plugin.playErrorSound(sender);
+            }
         }
         return true;
     }
@@ -107,10 +111,6 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     /** Node check where {@code mcgit.admin} satisfies every requirement. */
     private static boolean hasPermission(CommandSender sender, String node) {
         return sender.hasPermission(node) || sender.hasPermission(McGitPermissions.ADMIN);
-    }
-
-    private void usage(CommandSender sender) {
-        tell(sender, m().t("command.usage"));
     }
 
     /** Sends a message immediately (caller already on main thread). */

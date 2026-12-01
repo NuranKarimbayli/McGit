@@ -5,6 +5,7 @@ import com.velocitypowered.api.command.SimpleCommand;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
+import dev.mcgit.core.CommandHelp;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
@@ -29,8 +30,7 @@ import java.util.concurrent.CompletableFuture;
  */
 final class McGitVelocityCommand implements SimpleCommand {
 
-    private static final List<String> SUBCOMMANDS =
-            List.of("backup", "status", "log", "last", "diff", "reload", "help");
+    private static final List<String> SUBCOMMANDS = CommandHelp.SUBCOMMANDS;
     private static final LegacyComponentSerializer LEGACY =
             LegacyComponentSerializer.legacyAmpersand();
 
@@ -104,7 +104,8 @@ final class McGitVelocityCommand implements SimpleCommand {
                             e.getMessage() != null ? e.getMessage() : "unknown"));
                 }
             }
-            default -> tell(source, m().t("command.usage"));
+            case "help" -> CommandHelp.lines(m()).forEach(line -> tell(source, line));
+            default -> tell(source, m().t("command.unknown-subcommand", "sub", args[0]));
         }
     }
 

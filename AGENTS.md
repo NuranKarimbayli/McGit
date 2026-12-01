@@ -146,3 +146,19 @@ response with ready-to-paste SpigotMC texts:
   stays English.
 - Velocity `@Plugin(version = "0.2.x")` literal must be bumped by hand each
   release alongside `project.version` in root build.gradle.
+
+## M8 additions (v0.2.15)
+
+- Command aliases (core `commands.aliases` in mcgit.yml, default git+mg):
+  sanitized `[a-z0-9_-]` ≤16 chars, never `mcgit`. Bukkit registers them via
+  reflection on CraftBukkit's CommandMap (`syncAliases`/`unregisterAliases`
+  in McGitBukkitPlugin — main thread only, graceful warn on failure);
+  Velocity via `CommandManager.register(metaBuilder(alias))` +
+  `unregister(alias)`; Bungee via extra `McGitBungeeCommand(plugin, name)`
+  instances + `unregisterCommand`. All re-sync on `/mcgit reload`.
+- `/mcgit help` output is built by core `CommandHelp.lines(Messages)` —
+  keep it adapter-agnostic; help.* and command.unknown-subcommand keys live
+  in languages/*.yml.
+- Error sound (Bukkit only): `errors.*` in mcgit.yml (sound-enabled,
+  sound=Sound enum name normalized upper-snake, volume, pitch). Proxies
+  no-op. `McGitBukkitPlugin.playErrorSound(sender)` guards Player-only.

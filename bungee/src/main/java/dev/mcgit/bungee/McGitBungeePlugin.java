@@ -33,6 +33,8 @@ public final class McGitBungeePlugin extends Plugin {
     private UpdateChecker updates;
     private ScheduledTask updateTask;
     private volatile Messages messages = Messages.empty();
+    private final java.util.List<net.md_5.bungee.api.plugin.Command> aliasCommands =
+            new java.util.ArrayList<>();
 
     @Override
     public void onEnable() {
@@ -48,6 +50,7 @@ public final class McGitBungeePlugin extends Plugin {
         }
 
         getProxy().getPluginManager().registerCommand(this, new McGitBungeeCommand(this));
+        syncAliases();
 
         scheduleAutoBackup();
         startDiscord();
@@ -117,6 +120,10 @@ public final class McGitBungeePlugin extends Plugin {
             updates.close();
             updates = null;
         }
+        for (net.md_5.bungee.api.plugin.Command cmd : aliasCommands) {
+            getProxy().getPluginManager().unregisterCommand(cmd);
+        }
+        aliasCommands.clear();
     }
 
     void reloadCore() throws IOException {
@@ -130,6 +137,34 @@ public final class McGitBungeePlugin extends Plugin {
         startDiscord();
         startUpdateChecker();
         reloadMessages();
+        syncAliases(); // re-registers aliases after config reload
+    }
+
+    /**
+     * Registers the configured {@code commands.aliases} (/git, /mg, custom)
+     * as extra Bungee commands delegating to the same handler.
+     */
+    private void syncAliases() {
+        for (net.md_5.bungee.api.plugin.Command cmd : aliasCommands) {
+            getProxy().getPluginManager().unregisterCommand(cmd);
+        }
+        aliasCommands.clear();
+        McGitCore c = core;
+        if (c == null) {
+            return;
+        }
+        for (String alias : c.config().commandAliases) {
+            net.md_5.bungee.api.plugin.Command cmd =
+                    new McGitBungeeCommand(this, alias);
+            getProxy().getPluginManager().registerCommand(this, cmd);
+            aliasCommands.add(cmd);
+        }
+        if (!aliasCommands.isEmpty()) {
+            getLogger().info("Command aliases registered: /"
+                    + aliasCommands.stream()
+                            .map(net.md_5.bungee.api.plugin.Command::getName)
+                            .reduce((a, b) -> a + ", /" + b).orElse(""));
+        }
     }
 
     /**
