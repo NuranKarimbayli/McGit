@@ -33,8 +33,6 @@ import java.util.concurrent.CompletableFuture;
  */
 final class McGitCommand implements CommandExecutor, TabCompleter {
 
-    private static final List<String> SUBCOMMANDS = CommandHelp.SUBCOMMANDS;
-
     private final McGitBukkitPlugin plugin;
 
     McGitCommand(McGitBukkitPlugin plugin) {
@@ -213,9 +211,13 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                                 @NotNull String label, @NotNull String[] args) {
         if (args.length == 1) {
-            String partial = args[0].toLowerCase(Locale.ROOT);
-            return SUBCOMMANDS.stream()
-                    .filter(s -> s.startsWith(partial))
+            // Shared suggestion logic — identical for /mcgit and every alias.
+            // Subcommands the sender can't run are filtered out.
+            return CommandHelp.suggest(args[0]).stream()
+                    .filter(sub -> {
+                        String node = McGitPermissions.requiredNode(sub);
+                        return node == null || hasPermission(sender, node);
+                    })
                     .toList();
         }
         return List.of();

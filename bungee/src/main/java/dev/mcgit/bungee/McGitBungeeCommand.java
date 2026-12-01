@@ -11,6 +11,7 @@ import dev.mcgit.core.RepoInfo;
 import net.md_5.bungee.api.CommandSender;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.plugin.Command;
+import net.md_5.bungee.api.plugin.TabExecutor;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -25,7 +26,7 @@ import java.util.concurrent.TimeUnit;
  * <p>All user-facing text comes from {@code languages/<locale>.yml} via
  * {@link Messages}; {@code &} color codes are translated to § on send.
  */
-final class McGitBungeeCommand extends Command {
+final class McGitBungeeCommand extends Command implements TabExecutor {
 
     private static final String LEGACY_CODES = "0123456789abcdefklmnor";
 
@@ -111,6 +112,25 @@ final class McGitBungeeCommand extends Command {
     /** Node check where {@code mcgit.admin} satisfies every requirement. */
     private static boolean hasPermission(CommandSender sender, String node) {
         return sender.hasPermission(node) || sender.hasPermission(McGitPermissions.ADMIN);
+    }
+
+    /**
+     * Tab-completion — shared {@link CommandHelp#suggest} logic, identical
+     * for {@code /mcgit} and every alias. Subcommands the sender lacks
+     * permission for are filtered out.
+     */
+    @Override
+    public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
+        if (args.length > 1) {
+            return java.util.List.of();
+        }
+        String partial = args.length == 0 ? "" : args[0];
+        return CommandHelp.suggest(partial).stream()
+                .filter(sub -> {
+                    String node = McGitPermissions.requiredNode(sub);
+                    return node == null || hasPermission(sender, node);
+                })
+                .toList();
     }
 
     /** Sends a legacy-formatted (&-coded) message via BaseComponent. */

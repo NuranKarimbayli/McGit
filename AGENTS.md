@@ -162,3 +162,10 @@ response with ready-to-paste SpigotMC texts:
 - Error sound (Bukkit only): `errors.*` in mcgit.yml (sound-enabled,
   sound=Sound enum name normalized upper-snake, volume, pitch). Proxies
   no-op. `McGitBukkitPlugin.playErrorSound(sender)` guards Player-only.
+- Alias tab-completion: core `CommandHelp.suggest(partial)` is THE shared
+  suggestion source — all adapters (incl. every alias) must delegate to it
+  and add their own permission filter (`McGitPermissions.requiredNode`).
+  Bukkit aliases override `Command.tabComplete` (plain `Command` has no
+  setTabCompleter; `PluginCommand` ctor is package-private). Velocity: same
+  `SimpleCommand.suggest` instance serves all registered names. Bungee:
+  `McGitBungeeCommand implements TabExecutor.onTabComplete`.

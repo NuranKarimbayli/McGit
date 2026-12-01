@@ -52,6 +52,26 @@ class CommandHelpTest {
     }
 
     @Test
+    void suggestFiltersByPrefixCaseInsensitively() {
+        assertEquals(List.of("backup"), CommandHelp.suggest("b"));
+        assertEquals(List.of("status"), CommandHelp.suggest("STA"));
+        assertEquals(List.of("log", "last"), CommandHelp.suggest("l"));
+        assertEquals(CommandHelp.SUBCOMMANDS, CommandHelp.suggest(""));
+        assertEquals(CommandHelp.SUBCOMMANDS, CommandHelp.suggest(null));
+        assertTrue(CommandHelp.suggest("zzz").isEmpty());
+    }
+
+    @Test
+    void suggestCoversEverySubcommand() {
+        // Every subcommand must be completable — including via aliases, since
+        // all adapters share this exact method.
+        for (String sub : CommandHelp.SUBCOMMANDS) {
+            assertTrue(CommandHelp.suggest(sub).contains(sub),
+                    "cannot complete " + sub);
+        }
+    }
+
+    @Test
     void helpCoversEverySubcommandExceptHelpItself() {
         // CommandHelp skips the literal "help" entry; every other subcommand
         // must have a help.<name> key in both bundled locales.

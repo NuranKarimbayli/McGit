@@ -304,6 +304,14 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                                            String label, String[] args) {
                         return executor.onCommand(sender, this, label, args);
                     }
+
+                    @Override
+                    public java.util.List<String> tabComplete(
+                            org.bukkit.command.CommandSender sender, String label,
+                            String[] args) {
+                        // Same completer as /mcgit — permission-filtered.
+                        return executor.onTabComplete(sender, this, label, args);
+                    }
                 };
                 cmd.setPermission("mcgit.use");
                 register.invoke(map, "mcgit", cmd);

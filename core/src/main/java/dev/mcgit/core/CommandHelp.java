@@ -2,6 +2,7 @@ package dev.mcgit.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Builds the localized {@code /mcgit help} output shared by all adapters.
@@ -27,5 +28,16 @@ public final class CommandHelp {
             }
         }
         return out;
+    }
+
+    /**
+     * Subcommand suggestions for tab-completion: {@code SUBCOMMANDS} filtered
+     * by {@code partial} (case-insensitive prefix). Shared by every command
+     * name/alias so {@code /mcgit}, {@code /git}, {@code /mg} and custom
+     * aliases all complete identically.
+     */
+    public static List<String> suggest(String partial) {
+        String p = partial == null ? "" : partial.toLowerCase(Locale.ROOT);
+        return SUBCOMMANDS.stream().filter(s -> s.startsWith(p)).toList();
     }
 }

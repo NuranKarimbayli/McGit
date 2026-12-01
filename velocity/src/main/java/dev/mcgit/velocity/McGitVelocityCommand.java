@@ -30,7 +30,6 @@ import java.util.concurrent.CompletableFuture;
  */
 final class McGitVelocityCommand implements SimpleCommand {
 
-    private static final List<String> SUBCOMMANDS = CommandHelp.SUBCOMMANDS;
     private static final LegacyComponentSerializer LEGACY =
             LegacyComponentSerializer.legacyAmpersand();
 
@@ -123,8 +122,16 @@ final class McGitVelocityCommand implements SimpleCommand {
     public @NotNull List<String> suggest(@NotNull Invocation invocation) {
         String[] args = invocation.arguments();
         if (args.length <= 1) {
-            String partial = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
-            return SUBCOMMANDS.stream().filter(s -> s.startsWith(partial)).toList();
+            // Shared suggestion logic — identical for /mcgit and every alias.
+            // Subcommands the sender can't run are filtered out.
+            String partial = args.length == 0 ? "" : args[0];
+            return CommandHelp.suggest(partial).stream()
+                    .filter(sub -> {
+                        String node = McGitPermissions.requiredNode(sub);
+                        return node == null
+                                || hasPermission(invocation.source(), node);
+                    })
+                    .toList();
         }
         return List.of();
     }
