@@ -554,4 +554,111 @@ class GitServiceTest {
         assertEquals(-1, bin.addedLines());
         git.close();
     }
+
+    // ---- tag / restore ----
+
+    private GitService repoWithCommit() throws Exception {
+        Files.writeString(workDir.resolve("server.properties"), "a=1\n");
+        Files.createDirectories(workDir.resolve("plugins/x"));
+        Files.writeString(workDir.resolve("plugins/x/config.yml"), "k: v\n");
+        McGitConfig config = McGitConfig.defaults();
+        IgnoreManager.ensure(workDir, config);
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(config);
+        assertEquals(GitService.CommitOutcome.COMMITTED,
+                git.commitAll("baseline", "A", "a@a", scrubber).outcome());
+        return git;
+    }
+
+    @Test
+    void tagCreatesRefOnHead() throws Exception {
+        GitService git = repoWithCommit();
+        GitService.TagResult r = git.createTag("pre-update");
+        assertTrue(r.ok(), r.detail());
+        assertEquals("pre-update", r.tag());
+        try (Git check = Git.open(workDir.toFile())) {
+            assertNotNull(check.getRepository().findRef("refs/tags/pre-update"));
+        }
+        git.close();
+    }
+
+    @Test
+    void tagRejectsInvalidDuplicateAndUnborn() throws Exception {
+        GitService git = repoWithCommit();
+        assertFalse(git.createTag("bad name").ok());
+        assertFalse(git.createTag("a..b").ok());
+        assertTrue(git.createTag("v1").ok());
+        assertFalse(git.createTag("v1").ok(), "duplicate tag must fail");
+        git.close();
+
+        // Unborn HEAD: repo with no commits.
+        GitService empty = new GitService(workDir.resolve("empty"), QUIET);
+        empty.open(true, "main");
+        GitService.TagResult r = empty.createTag("x");
+        assertFalse(r.ok());
+        assertTrue(r.detail().contains("no commits"));
+        empty.close();
+    }
+
+    @Test
+    void isValidTagNameRules() {
+        assertTrue(GitService.isValidTagName("pre-update_1.2"));
+        assertTrue(GitService.isValidTagName("release/2026-01"));
+        assertFalse(GitService.isValidTagName(null));
+        assertFalse(GitService.isValidTagName(""));
+        assertFalse(GitService.isValidTagName(" a"));
+        assertFalse(GitService.isValidTagName("a b"));
+        assertFalse(GitService.isValidTagName("a..b"));
+        assertFalse(GitService.isValidTagName("a@{b"));
+        assertFalse(GitService.isValidTagName("a/b.lock"));
+        assertFalse(GitService.isValidTagName(".hidden"));
+        assertFalse(GitService.isValidTagName("trailing."));
+        assertFalse(GitService.isValidTagName("a:b"));
+        assertFalse(GitService.isValidTagName("a?b"));
+    }
+
+    @Test
+    void restoreExtractsTreeToStagingDirWithoutTouchingWorktree() throws Exception {
+        GitService git = repoWithCommit();
+        git.createTag("before-changes");
+
+        // Mutate the live worktree after tagging.
+        Files.writeString(workDir.resolve("server.properties"), "a=CHANGED\n");
+        Files.delete(workDir.resolve("plugins/x/config.yml"));
+
+        Path staging = workDir.resolve("backups").resolve("restore-test");
+        GitService.RestoreResult r = git.restoreTo("before-changes", staging);
+        assertTrue(r.ok(), r.detail());
+        assertEquals(3, r.files()); // + .gitignore
+        assertEquals("a=1\n",
+                Files.readString(staging.resolve("server.properties")));
+        assertEquals("k: v\n",
+                Files.readString(staging.resolve("plugins/x/config.yml")));
+        // Live worktree untouched — still holds the mutated/deleted state.
+        assertEquals("a=CHANGED\n",
+                Files.readString(workDir.resolve("server.properties")));
+        assertFalse(Files.exists(workDir.resolve("plugins/x/config.yml")));
+        git.close();
+    }
+
+    @Test
+    void restoreByCommitShaAndUnknownRef() throws Exception {
+        GitService git = repoWithCommit();
+        String sha;
+        try (Git check = Git.open(workDir.toFile())) {
+            sha = check.getRepository().resolve("HEAD").name();
+        }
+        Path staging = workDir.resolve("backups").resolve("restore-sha");
+        GitService.RestoreResult r = git.restoreTo(sha.substring(0, 7), staging);
+        assertTrue(r.ok(), r.detail());
+        assertEquals(3, r.files()); // + .gitignore
+
+        GitService.RestoreResult bad = git.restoreTo("no-such-ref",
+                workDir.resolve("backups").resolve("restore-bad"));
+        assertFalse(bad.ok());
+        assertTrue(bad.detail().contains("unknown ref"));
+        git.close();
+    }
 }

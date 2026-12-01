@@ -169,3 +169,17 @@ response with ready-to-paste SpigotMC texts:
   setTabCompleter; `PluginCommand` ctor is package-private). Velocity: same
   `SimpleCommand.suggest` instance serves all registered names. Bungee:
   `McGitBungeeCommand implements TabExecutor.onTabComplete`.
+
+## M9 additions (v0.2.17)
+
+- `/mcgit tag <name>` + `/mcgit restore <ref>`: GitService.createTag
+  (lightweight tag on HEAD, git refname validation via isValidTagName) and
+  restoreTo(ref, dir) extracting the peeled tree into backups/restore-<ts>/
+  — worktree never touched. McGitCore.tag/restore wrap on the git thread.
+  `backups/` added to IgnoreManager defaults. Permissions mcgit.tag /
+  mcgit.restore (plugin.yml nodes default op).
+- Console color fix: `ConsoleText.strip` removes §/& legacy codes before
+  console logging — console loggers print them literally. Use it for ANY
+  localized string sent to getLogger()/logger, never for player messages.
+- SpigotMC rule: update messages must NOT use [code]...[/code] BBCode —
+  it renders poorly there; use [B]/[I]/[ICODE] or plain text instead.

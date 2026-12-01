@@ -2,6 +2,7 @@ package dev.mcgit.bukkit;
 
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
+import dev.mcgit.core.ConsoleText;
 import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
@@ -257,9 +258,9 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        // WARN level + §e so the reminder stands out in the console (yellow).
-        getLogger().warning("§e" + messages.t("update.console",
-                "latest", info.tag(), "current", version(), "url", info.url()) + "§r");
+        // WARN level; §/& codes stripped — console loggers print them raw.
+        getLogger().warning(ConsoleText.strip(messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url())));
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }

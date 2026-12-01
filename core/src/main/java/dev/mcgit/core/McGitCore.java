@@ -370,6 +370,70 @@ public final class McGitCore implements Closeable {
         }
     }
 
+    /**
+     * Async {@code /mcgit tag <name>} — creates a lightweight tag on HEAD as
+     * a named recovery point. Safe from any thread.
+     */
+    public CompletableFuture<GitService.TagResult> tag(String name) {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(
+                    GitService.TagResult.fail("core not running"));
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return GitService.TagResult.fail("no git repository yet");
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.createTag(name);
+                } catch (Exception e) {
+                    logger.warn("Tag failed: " + e.getMessage());
+                    return GitService.TagResult.fail(
+                            e.getMessage() != null ? e.getMessage() : "unknown");
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(
+                    GitService.TagResult.fail("core shutting down"));
+        }
+    }
+
+    /**
+     * Async {@code /mcgit restore <ref>} — extracts the tree of {@code ref}
+     * into {@code backups/restore-<timestamp>/} under the server root.
+     * The live worktree is never modified. Safe from any thread.
+     */
+    public CompletableFuture<GitService.RestoreResult> restore(String ref) {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(
+                    GitService.RestoreResult.fail("core not running"));
+        }
+        String stamp = java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        Path target = serverRoot.resolve("backups").resolve("restore-" + stamp);
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return GitService.RestoreResult.fail("no git repository yet");
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.restoreTo(ref, target);
+                } catch (Exception e) {
+                    logger.warn("Restore failed: " + e.getMessage());
+                    return GitService.RestoreResult.fail(
+                            e.getMessage() != null ? e.getMessage() : "unknown");
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(
+                    GitService.RestoreResult.fail("core shutting down"));
+        }
+    }
+
     private BackupResult doBackup() {
         McGitConfig cfg = config;
         try {

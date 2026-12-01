@@ -26,6 +26,12 @@ permissions:
   mcgit.diff:
     description: Allows /mcgit diff
     default: op
+  mcgit.tag:
+    description: Allows /mcgit tag
+    default: op
+  mcgit.restore:
+    description: Allows /mcgit restore
+    default: op
   mcgit.reload:
     description: Allows /mcgit reload
     default: op

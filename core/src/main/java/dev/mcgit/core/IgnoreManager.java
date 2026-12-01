@@ -41,6 +41,7 @@ public final class IgnoreManager {
         patterns.add(".paper/");         // Paper runtime internals
         patterns.add("forwarding.secret"); // Velocity forwarding secret — credentials!
         patterns.add("logs/");
+        patterns.add("backups/");       // /mcgit restore staging dirs — never committed
         patterns.add("cache/");
         patterns.add("crash-reports/");
         patterns.add("*.log");

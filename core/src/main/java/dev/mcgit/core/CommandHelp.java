@@ -13,7 +13,8 @@ public final class CommandHelp {
 
     /** Subcommands shown in help and offered to tab-completion. */
     public static final List<String> SUBCOMMANDS =
-            List.of("backup", "status", "log", "last", "diff", "reload", "help");
+            List.of("backup", "status", "log", "last", "diff", "tag", "restore",
+                    "reload", "help");
 
     private CommandHelp() {
     }

@@ -12,8 +12,12 @@ import org.eclipse.jgit.lib.ObjectInserter;
 import org.eclipse.jgit.lib.PersonIdent;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.RefUpdate;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevObject;
+import org.eclipse.jgit.revwalk.RevTag;
+import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.PushResult;
@@ -37,6 +41,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -692,6 +697,138 @@ public final class GitService implements Closeable {
             }
             ObjectLoader loader = repo.open(walk.getObjectId(0));
             return loader.getCachedBytes();
+        }
+    }
+
+    /** Result of {@link #createTag}. */
+    public record TagResult(boolean ok, String tag, String detail) {
+        static TagResult ok(String tag, String detail) {
+            return new TagResult(true, tag, detail);
+        }
+
+        static TagResult fail(String detail) {
+            return new TagResult(false, null, detail);
+        }
+    }
+
+    /**
+     * Creates a lightweight tag {@code refs/tags/<name>} pointing at HEAD —
+     * a named recovery point for {@link #restoreTo}. The tag is local-only;
+     * it is pushed to the remote on the next backup like any other ref only
+     * if the push refspec covers it (it does not by default — tags stay
+     * local recovery points).
+     */
+    public TagResult createTag(String name) throws Exception {
+        if (!isValidTagName(name)) {
+            return TagResult.fail("invalid tag name");
+        }
+        Repository repo = git.getRepository();
+        ObjectId head = repo.resolve(Constants.HEAD);
+        if (head == null) {
+            return TagResult.fail("no commits yet");
+        }
+        String refName = Constants.R_TAGS + name;
+        if (repo.findRef(refName) != null || repo.exactRef(refName) != null) {
+            return TagResult.fail("tag already exists");
+        }
+        RefUpdate update = repo.updateRef(refName);
+        update.setNewObjectId(head);
+        update.setForceUpdate(false);
+        RefUpdate.Result result = update.update();
+        if (result == RefUpdate.Result.NEW || result == RefUpdate.Result.FORCED
+                || result == RefUpdate.Result.FAST_FORWARD) {
+            return TagResult.ok(name, head.name().substring(0, Math.min(7, head.name().length())));
+        }
+        return TagResult.fail("tag update rejected: " + result);
+    }
+
+    /**
+     * Git ref-name validation (subset of {@code git check-ref-format}):
+     * no empty components, no {@code ..}, no {@code ~^:?*[\}, no control or
+     * space chars, no leading {@code /} or {@code .}, no trailing {@code /}
+     * or {@code .}, no {@code .lock} suffix, no {@code @{}} sequences.
+     */
+    static boolean isValidTagName(String name) {
+        if (name == null || name.isEmpty() || name.length() > 128) {
+            return false;
+        }
+        if (name.startsWith("/") || name.startsWith(".")
+                || name.endsWith("/") || name.endsWith(".")) {
+            return false;
+        }
+        if (name.contains("..") || name.contains("@{") || name.equals("@")) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == ' ' || c == '~' || c == '^' || c == ':'
+                    || c == '?' || c == '*' || c == '[' || c == '\\') {
+                return false;
+            }
+        }
+        for (String part : name.split("/", -1)) {
+            if (part.isEmpty() || part.startsWith(".") || part.endsWith(".lock")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Result of {@link #restoreTo}. */
+    public record RestoreResult(boolean ok, Path dir, int files, String detail) {
+        static RestoreResult ok(Path dir, int files) {
+            return new RestoreResult(true, dir, files, null);
+        }
+
+        static RestoreResult fail(String detail) {
+            return new RestoreResult(false, null, 0, detail);
+        }
+    }
+
+    /**
+     * Extracts the full tree of {@code ref} (tag, commit SHA, or branch) into
+     * {@code targetDir} — a separate staging folder. The live worktree is
+     * never touched, so restore cannot corrupt the running server; the
+     * operator copies files out manually after review.
+     */
+    public RestoreResult restoreTo(String ref, Path targetDir) throws Exception {
+        Repository repo = git.getRepository();
+        ObjectId id = repo.resolve(ref);
+        if (id == null) {
+            return RestoreResult.fail("unknown ref: " + ref);
+        }
+        try (RevWalk walk = new RevWalk(repo)) {
+            RevObject obj = walk.parseAny(id);
+            while (obj instanceof RevTag tag) {
+                obj = walk.parseAny(tag.getObject());
+            }
+            if (!(obj instanceof RevCommit commit)) {
+                return RestoreResult.fail("ref does not point to a commit");
+            }
+            RevTree tree = commit.getTree();
+            int files = 0;
+            Path normalized = targetDir.toAbsolutePath().normalize();
+            try (TreeWalk tw = new TreeWalk(repo)) {
+                tw.addTree(tree);
+                tw.setRecursive(true);
+                while (tw.next()) {
+                    if (tw.getFileMode(0).getObjectType() != Constants.OBJ_BLOB) {
+                        continue;
+                    }
+                    Path out = normalized.resolve(tw.getPathString()).normalize();
+                    if (!out.startsWith(normalized)) {
+                        continue; // defensive: never write outside targetDir
+                    }
+                    if (out.getParent() != null) {
+                        Files.createDirectories(out.getParent());
+                    }
+                    try (InputStream in = repo.open(tw.getObjectId(0)).openStream()) {
+                        Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    files++;
+                }
+            }
+            return RestoreResult.ok(targetDir, files);
         }
     }
 

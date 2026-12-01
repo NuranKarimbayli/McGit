@@ -108,6 +108,8 @@ either way (env var / `token.local` + in-memory credentials only).
 | `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.use` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
+| `/mcgit tag <name>` | `mcgit.tag` | Create a named restore point at HEAD |
+| `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit/branch into `backups/restore-<ts>/` |
 | `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages, aliases and reschedule |
 | `/mcgit help` | `mcgit.use` | List all commands with descriptions |
 
@@ -158,6 +160,8 @@ your permissions plugin on proxies):
 | `mcgit.backup` | `/mcgit backup` |
 | `mcgit.status` | `/mcgit status`, `log`, `last` |
 | `mcgit.diff` | `/mcgit diff` |
+| `mcgit.tag` | `/mcgit tag` |
+| `mcgit.restore` | `/mcgit restore` |
 | `mcgit.reload` | `/mcgit reload` |
 | `mcgit.update.notify` | Receive update notifications in chat |
 | `mcgit.admin` | **Implies every node above** |
@@ -170,6 +174,20 @@ counts — without staging, committing, or touching the repository. Content is
 compared after secret scrubbing, so files whose only difference is redaction
 are correctly reported as clean, and binary or very large files are
 summarized instead of diffed.
+
+### Tags & restore points
+
+`/mcgit tag <name>` creates a lightweight git tag on HEAD — a named
+recovery point to mark "the state before I did X". Tag names follow git
+ref rules (`pre-update`, `v1.2-bak`, `release/2026-01`, …); duplicates and
+invalid names are rejected with a clear message. Tags are local recovery
+points (not pushed by default).
+
+`/mcgit restore <ref>` accepts a tag, commit SHA, or branch and **extracts**
+its full tree into `backups/restore-<timestamp>/` under the server root —
+the live server directory is never modified. Review the extracted files,
+then copy back what you need. `backups/` is gitignored so restore output is
+never committed.
 
 ### Shutdown backup
 

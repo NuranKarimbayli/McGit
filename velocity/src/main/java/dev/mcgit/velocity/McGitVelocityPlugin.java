@@ -12,6 +12,7 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
+import dev.mcgit.core.ConsoleText;
 import dev.mcgit.core.DiscordNotifier;
 import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
@@ -38,7 +39,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.2.16",
+        version = "0.2.17",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -294,8 +295,9 @@ public final class McGitVelocityPlugin {
     /** Logs to console and messages permitted online players about the update. */
     private void announceUpdate(UpdateChecker.UpdateInfo info) {
         McGitConfig cfg = core != null ? core.config() : null;
-        logger.warn("\u00a7e" + messages.t("update.console",
-                "latest", info.tag(), "current", version(), "url", info.url()) + "\u00a7r");
+        // WARN level; color codes stripped — console loggers print them raw.
+        logger.warn(ConsoleText.strip(messages.t("update.console",
+                "latest", info.tag(), "current", version(), "url", info.url())));
         if (cfg == null || !cfg.updateNotifyPlayers) {
             return;
         }

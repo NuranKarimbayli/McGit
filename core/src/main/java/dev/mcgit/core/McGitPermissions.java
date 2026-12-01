@@ -10,6 +10,8 @@ package dev.mcgit.core;
  *   <li>{@code mcgit.backup} — {@code /mcgit backup}</li>
  *   <li>{@code mcgit.status} — {@code /mcgit status|log|last}</li>
  *   <li>{@code mcgit.diff} — {@code /mcgit diff}</li>
+ *   <li>{@code mcgit.tag} — {@code /mcgit tag}</li>
+ *   <li>{@code mcgit.restore} — {@code /mcgit restore}</li>
  *   <li>{@code mcgit.reload} — {@code /mcgit reload}</li>
  *   <li>{@code mcgit.update.notify} — receive update notifications in chat</li>
  *   <li>{@code mcgit.use} — base gate for the {@code /mcgit} command itself</li>
@@ -23,6 +25,8 @@ public final class McGitPermissions {
     public static final String BACKUP = "mcgit.backup";
     public static final String STATUS = "mcgit.status";
     public static final String DIFF = "mcgit.diff";
+    public static final String TAG = "mcgit.tag";
+    public static final String RESTORE = "mcgit.restore";
     public static final String RELOAD = "mcgit.reload";
     public static final String UPDATE_NOTIFY = "mcgit.update.notify";
 
@@ -39,6 +43,8 @@ public final class McGitPermissions {
             case "backup" -> BACKUP;
             case "status", "log", "last" -> STATUS;
             case "diff" -> DIFF;
+            case "tag" -> TAG;
+            case "restore" -> RESTORE;
             case "reload" -> RELOAD;
             default -> null; // help and unknown subcommands need only mcgit.use
         };

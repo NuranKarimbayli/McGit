@@ -69,6 +69,28 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
             }
             case "status" -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
             case "diff" -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
+            case "tag" -> {
+                if (args.length < 2) {
+                    tell(sender, m().t("command.tag-usage"));
+                    return true;
+                }
+                String name = args[1];
+                core.tag(name).thenAccept(r -> reply(sender, r.ok()
+                        ? m().t("tag.created", "tag", r.tag(), "commit", r.detail())
+                        : m().t("tag.failed", "detail", safe(r.detail()))));
+            }
+            case "restore" -> {
+                if (args.length < 2) {
+                    tell(sender, m().t("command.restore-usage"));
+                    return true;
+                }
+                String ref = args[1];
+                core.restore(ref).thenAccept(r -> reply(sender, r.ok()
+                        ? m().t("restore.done", "ref", ref,
+                                "files", String.valueOf(r.files()),
+                                "dir", "backups/" + r.dir().getFileName())
+                        : m().t("restore.failed", "detail", safe(r.detail()))));
+            }
             case "log" -> {
                 int count = 10;
                 if (args.length > 1) {
