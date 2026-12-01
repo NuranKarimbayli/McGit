@@ -92,6 +92,7 @@ class CommandHelpTest {
             }
             assertTrue(hasKey("en_us", "help." + sub), "en_us missing help." + sub);
             assertTrue(hasKey("ru_ru", "help." + sub), "ru_ru missing help." + sub);
+            assertTrue(hasKey("tr_tr", "help." + sub), "tr_tr missing help." + sub);
         }
     }
 
@@ -125,6 +126,7 @@ class CommandHelpTest {
                 "command.unknown-subcommand", "command.commit-usage")) {
             assertTrue(hasKey("en_us", key), "en_us missing " + key);
             assertTrue(hasKey("ru_ru", key), "ru_ru missing " + key);
+            assertTrue(hasKey("tr_tr", key), "tr_tr missing " + key);
         }
     }
 

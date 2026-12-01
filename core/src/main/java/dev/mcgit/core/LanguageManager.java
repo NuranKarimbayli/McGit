@@ -22,15 +22,16 @@ import java.util.stream.Collectors;
  *   <li>{@code languages/<locale>.yml} in the data folder (custom locale)</li>
  * </ol>
  *
- * <p>{@link #ensureDefaults} extracts the bundled {@code en_us.yml} and
- * {@code ru_ru.yml} into the data folder on first run without overwriting
- * existing files, so user edits survive plugin updates.
+ * <p>{@link #ensureDefaults} extracts the bundled {@code en_us.yml},
+ * {@code ru_ru.yml} and {@code tr_tr.yml} into the data folder on first run
+ * without overwriting existing files, so user edits survive plugin updates.
  */
 public final class LanguageManager {
 
     public static final String DEFAULT_LOCALE = "en_us";
     private static final String RESOURCE_DIR = "/languages/";
-    private static final List<String> BUNDLED = List.of("en_us.yml", "ru_ru.yml");
+    private static final List<String> BUNDLED =
+            List.of("en_us.yml", "ru_ru.yml", "tr_tr.yml");
 
     private final Path languagesDir;
 

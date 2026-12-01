@@ -246,22 +246,23 @@ update-check:
 
 ## Languages & localization
 
-McGit ships with `en_us.yml` and `ru_ru.yml`. On startup the plugin creates
+McGit ships with `en_us.yml`, `ru_ru.yml`, and `tr_tr.yml` (English,
+Russian, Turkish). On startup the plugin creates
 `languages/` inside its data folder and extracts the bundled files there —
 existing files are **never overwritten**, so your edits survive updates.
 
 Select a language in `mcgit.yml` (applies on `/mcgit reload`):
 
 ```yaml
-language: "en_us"   # or "ru_ru", or any custom <locale>.yml you add
+language: "en_us"   # or "ru_ru", "tr_tr", or any custom <locale>.yml you add
 ```
 
 ### Custom translations
 
-Drop a file like `languages/tr_tr.yml` (or `de_de.yml`, `az_az.yml`, …) into
+Drop a file like `languages/de_de.yml` (or `az_az.yml`, `fr_fr.yml`, …) into
 the data folder, copy `en_us.yml` as a template, translate the values, and set
-`language: "tr_tr"`. File names are sanitized (`tr-tr`, `TR_TR` → `tr_tr.yml`);
-path-traversal characters are rejected.
+`language:` accordingly. File names are sanitized (`tr-tr`, `TR_TR` →
+`tr_tr.yml`); path-traversal characters are rejected.
 
 ### Fallbacks
 

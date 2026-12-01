@@ -1,0 +1,67 @@
+# McGit UI strings — Turkish (tr_tr)
+#
+# Missing keys automatically fall back to en_us, so this file only needs
+# the keys you want to translate. Placeholders like {node}, {commit}
+# are substituted at runtime; & color codes work the same as en_us.yml.
+
+command.not-running: "&cMcGit çalışmıyor."
+command.starting-backup: "&7Yedekleme başlatılıyor…"
+command.reloaded: "&aMcGit yeniden yüklendi."
+command.reload-failed: "&cYeniden yükleme başarısız: &f{error}"
+command.unknown-subcommand: "&cBilinmeyen komut &f'{sub}'&c. Komut listesi için &e/mcgit help&c yazın."
+command.log-count-usage: "&cKullanım: &f/mcgit log [count]"
+command.no-permission: "&cYetkiniz yok (&f{node}&c)."
+command.no-backup-yet: "&7Henüz yedek alınmadı."
+command.last-backup: "&7Son yedek: {result}"
+command.tag-usage: "&cKullanım: &f/mcgit tree tag <name>"
+command.restore-usage: "&cKullanım: &f/mcgit tree restore <ref>"
+command.commit-usage: "&cKullanım: &f/mcgit commit [-m &f\"mesaj\"&c]"
+tag.created: "&aHEAD üzerinde &f{commit}&a noktasına &f{tag}&a etiketi oluşturuldu — geri yükleme noktası kaydedildi."
+tag.failed: "&cEtiket oluşturulamadı: &f{detail}"
+restore.done: "&a{ref}&a kaynağından &f{files}&a dosya &f{dir}&a konumuna çıkarıldı — canlı sunucu değiştirilmedi."
+restore.failed: "&cGeri yükleme başarısız: &f{detail}"
+
+help.header: "&6&lMcGit &8— &7komutlar:"
+help.backup: "  &e/mcgit backup &8— &7dünyaları kaydet, commit'le ve şimdi gönder"
+help.commit: "  &e/mcgit commit [-m \"mesaj\"] &8— &7özel commit mesajıyla yedek al"
+help.status: "  &e/mcgit status &8— &7dal, HEAD, çalışma kopyası ve uzak depo durumu"
+help.log: "  &e/mcgit log [n] &8— &7son n commit'i göster (varsayılan 10)"
+help.last: "  &e/mcgit last &8— &7en son yedeğin sonucu"
+help.diff: "  &e/mcgit diff &8— &7commit'lenmemiş değişiklikleri önizle (dry run)"
+help.tree: "  &e/mcgit tree &8— &7anlık görüntü işlemleri:"
+help.tag: "    &e/mcgit tree tag <name> &8— &7HEAD'de isimli geri yükleme noktası oluştur"
+help.restore: "    &e/mcgit tree restore <ref> &8— &7etiketi/commit'i backups/restore-*/ altına çıkar"
+help.reload: "  &e/mcgit reload &8— &7yapılandırmayı ve dilleri yeniden yükle"
+
+result.success: "&aYedekleme tamamlandı{commit} {state}"
+result.state-pushed: "&7— gönderildi"
+result.state-local: "&7— yerel olarak commit'lendi"
+result.nothing: "&7Commit'lenecek bir şey yok."
+result.push-rejected: "&eYerel olarak commit'lendi ancak push reddedildi: &f{detail}"
+result.already-running: "&eBir yedekleme zaten çalışıyor."
+result.shutting-down: "&cMcGit kapatılıyor."
+result.failed: "&cYedekleme başarısız: &f{detail}"
+
+status.no-repo: "&7Henüz git deposu yok — başlatmak için &f/mcgit backup &7yazın."
+status.branch: "&7Dal: &f{branch}"
+status.head: "&7HEAD: &f{commit} &8{message}"
+status.worktree: "&7Çalışma kopyası: {state}"
+status.worktree-clean: "&atemiz"
+status.worktree-dirty: "&ecommit'lenmemiş değişiklikler var"
+status.remote: "&7Uzak depo: {state}"
+status.remote-yes: "&ayapılandırıldı"
+status.remote-no: "&eyapılandırılmadı"
+
+log.empty: "&7Henüz commit yok."
+log.header: "&7Son commit'ler:"
+log.line: "&f{id} &8{message}"
+
+diff.empty: "&7Commit'lenmemiş değişiklik yok — çalışma kopyası temiz."
+diff.header: "&7Commit'lenmemiş değişiklikler (&f{count}&7):"
+diff.suffix-binary: " &8(ikili dosya)"
+diff.suffix-large: " &8(diff için çok büyük)"
+diff.suffix-count: " &7(+{added} -{removed})"
+diff.suffix-untracked: " &8izlenmiyor"
+
+update.console: "McGit'in daha yeni bir sürümü mevcut: {latest} (şu an {current} kullanıyorsunuz). İndirin: {url}"
+update.available: "McGit'in daha yeni bir sürümü mevcut: &e{latest}&r (şu an &f{current}&r kullanıyorsunuz). İndirin: &b{url}"
