@@ -1,0 +1,158 @@
+package dev.mcgit.core;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Tests for {@link CommandRouter} — grouped routing + commit message parsing. */
+class CommandRouterTest {
+
+    private static CommandRouter.Route parse(String... args) {
+        return CommandRouter.parse(args);
+    }
+
+    // ---- top-level routing ----
+
+    @Test
+    void emptyArgsRouteToHelp() {
+        assertEquals(CommandRouter.Action.HELP, parse().action());
+        assertEquals(CommandRouter.Action.HELP, parse("help").action());
+    }
+
+    @Test
+    void flatSubcommandsRoute() {
+        assertEquals(CommandRouter.Action.BACKUP, parse("backup").action());
+        assertEquals(CommandRouter.Action.STATUS, parse("status").action());
+        assertEquals(CommandRouter.Action.LOG, parse("log", "5").action());
+        assertEquals("5", parse("log", "5").arg());
+        assertNull(parse("log").arg());
+        assertEquals(CommandRouter.Action.LAST, parse("last").action());
+        assertEquals(CommandRouter.Action.DIFF, parse("diff").action());
+        assertEquals(CommandRouter.Action.RELOAD, parse("reload").action());
+    }
+
+    @Test
+    void unknownSubcommandCarriesToken() {
+        CommandRouter.Route r = parse("bogus");
+        assertEquals(CommandRouter.Action.UNKNOWN, r.action());
+        assertEquals("bogus", r.unknown());
+        assertEquals("bogus", r.sub());
+    }
+
+    // ---- tree group ----
+
+    @Test
+    void treeGroupRoutesChildren() {
+        CommandRouter.Route tag = parse("tree", "tag", "pre-update");
+        assertEquals(CommandRouter.Action.TAG, tag.action());
+        assertEquals("tag", tag.sub()); // canonical name → mcgit.tag node
+        assertEquals("pre-update", tag.arg());
+
+        CommandRouter.Route restore = parse("tree", "restore", "v1");
+        assertEquals(CommandRouter.Action.RESTORE, restore.action());
+        assertEquals("restore", restore.sub());
+        assertEquals("v1", restore.arg());
+    }
+
+    @Test
+    void bareTreeShowsGroupHelp() {
+        assertEquals(CommandRouter.Action.TREE_HELP, parse("tree").action());
+    }
+
+    @Test
+    void unknownTreeChildIsUnknown() {
+        CommandRouter.Route r = parse("tree", "bogus");
+        assertEquals(CommandRouter.Action.UNKNOWN, r.action());
+        assertEquals("bogus", r.unknown());
+    }
+
+    @Test
+    void missingTreeChildArgIsNull() {
+        assertNull(parse("tree", "tag").arg());
+        assertNull(parse("tree", "restore").arg());
+    }
+
+    @Test
+    void topLevelTagRestoreStillAccepted() {
+        assertEquals(CommandRouter.Action.TAG, parse("tag", "x").action());
+        assertEquals(CommandRouter.Action.RESTORE, parse("restore", "x").action());
+        assertEquals("tag", parse("tag", "x").sub());
+    }
+
+    // ---- commit message parsing ----
+
+    @Test
+    void commitWithoutMessageUsesDefault() {
+        CommandRouter.Route r = parse("commit");
+        assertEquals(CommandRouter.Action.COMMIT, r.action());
+        assertNull(r.message());
+        assertEquals("commit", r.sub());
+    }
+
+    @Test
+    void commitMFlagParsesMessage() {
+        // args arrive pre-split; quotes survive as literal characters
+        CommandRouter.Route r = parse("commit", "-m", "\"deploy fix\"");
+        assertEquals(CommandRouter.Action.COMMIT, r.action());
+        assertEquals("deploy fix", r.message());
+    }
+
+    @Test
+    void commitMFlagUnquotedWords() {
+        CommandRouter.Route r = parse("commit", "-m", "deploy", "fix");
+        assertEquals("deploy fix", r.message());
+    }
+
+    @Test
+    void commitQuotedMessageWithoutFlag() {
+        CommandRouter.Route r = parse("commit", "\"hotfix now\"");
+        assertEquals("hotfix now", r.message());
+        CommandRouter.Route r2 = parse("commit", "plain", "words");
+        assertEquals("plain words", r2.message());
+    }
+
+    @Test
+    void commitSingleQuotesStripped() {
+        CommandRouter.Route r = parse("commit", "-m", "'single quoted'");
+        assertEquals("single quoted", r.message());
+    }
+
+    @Test
+    void commitMWithoutMessageIsUsageError() {
+        assertEquals(CommandRouter.Action.COMMIT_USAGE, parse("commit", "-m").action());
+        assertEquals(CommandRouter.Action.COMMIT_USAGE,
+                parse("commit", "-m", "   ").action());
+        assertEquals(CommandRouter.Action.COMMIT_USAGE,
+                parse("commit", "--bogus").action());
+    }
+
+    // ---- hierarchical suggestions ----
+
+    @Test
+    void topLevelSuggestions() {
+        assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(new String[]{}));
+        assertEquals(List.of("commit"), CommandRouter.suggest(new String[]{"c"}));
+        assertEquals(List.of("diff"), CommandRouter.suggest(new String[]{"d"}));
+    }
+
+    @Test
+    void treeSuggestionsOnlyAtDepthTwo() {
+        assertEquals(CommandHelp.TREE_SUBCOMMANDS,
+                CommandRouter.suggest(new String[]{"tree", ""}));
+        assertEquals(List.of("tag"), CommandRouter.suggest(new String[]{"tree", "t"}));
+        assertEquals(List.of("restore"), CommandRouter.suggest(new String[]{"tree", "r"}));
+        assertTrue(CommandRouter.suggest(new String[]{"tree", "tag", "x"}).isEmpty());
+        assertTrue(CommandRouter.suggest(new String[]{"status", "x"}).isEmpty());
+    }
+
+    @Test
+    void permissionMappingCoversNewSubcommands() {
+        assertEquals(McGitPermissions.BACKUP, McGitPermissions.requiredNode("commit"));
+        assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));
+        assertEquals(McGitPermissions.RESTORE, McGitPermissions.requiredNode("restore"));
+        assertNull(McGitPermissions.requiredNode("tree"));
+        assertNull(McGitPermissions.requiredNode("help"));
+    }
+}

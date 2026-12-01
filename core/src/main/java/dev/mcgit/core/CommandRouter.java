@@ -1,0 +1,160 @@
+package dev.mcgit.core;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Platform-agnostic parser/router for the {@code /mcgit} command hierarchy.
+ * All adapters delegate argument parsing and tab-completion suggestions to
+ * this class so every command name/alias behaves identically.
+ *
+ * <p>Hierarchy:
+ * <pre>
+ *   /mcgit backup                     run a backup now
+ *   /mcgit commit [-m "message"]      backup with default or custom message
+ *   /mcgit status|log|last|diff       read-only inspection
+ *   /mcgit tree tag &lt;name&gt;           named restore point at HEAD
+ *   /mcgit tree restore &lt;ref&gt;        extract ref into backups/restore-ts/
+ *   /mcgit reload|help
+ * </pre>
+ * Top-level {@code tag} and {@code restore} remain accepted as shorthand.
+ */
+public final class CommandRouter {
+
+    public enum Action {
+        HELP, BACKUP, COMMIT, COMMIT_USAGE, STATUS, LOG, LAST, DIFF,
+        TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
+    }
+
+    /**
+     * @param action  resolved action
+     * @param sub     canonical subcommand name for permission mapping
+     *                ({@code "tag"}/{@code "restore"} even under {@code tree})
+     * @param arg     positional argument (tag name, restore ref, log count raw)
+     * @param message custom commit message for {@link Action#COMMIT}
+     *                ({@code null} = use the configured template)
+     * @param unknown the offending token for {@link Action#UNKNOWN}
+     */
+    public record Route(Action action, String sub, String arg,
+                        String message, String unknown) {
+    }
+
+    private CommandRouter() {
+    }
+
+    /** Parses raw command arguments (everything after the command label). */
+    public static Route parse(String[] args) {
+        if (args == null || args.length == 0) {
+            return new Route(Action.HELP, "help", null, null, null);
+        }
+        String head = args[0].toLowerCase(Locale.ROOT);
+
+        return switch (head) {
+            case "help" -> new Route(Action.HELP, "help", null, null, null);
+            case "backup" -> new Route(Action.BACKUP, "backup", null, null, null);
+            case "commit" -> parseCommit(args);
+            case "status" -> new Route(Action.STATUS, "status", null, null, null);
+            case "log" -> new Route(Action.LOG, "log",
+                    args.length > 1 ? args[1] : null, null, null);
+            case "last" -> new Route(Action.LAST, "last", null, null, null);
+            case "diff" -> new Route(Action.DIFF, "diff", null, null, null);
+            case "reload" -> new Route(Action.RELOAD, "reload", null, null, null);
+            case "tree" -> parseTree(args);
+            case "tag" -> new Route(Action.TAG, "tag",
+                    args.length > 1 ? args[1] : null, null, null);
+            case "restore" -> new Route(Action.RESTORE, "restore",
+                    args.length > 1 ? args[1] : null, null, null);
+            default -> new Route(Action.UNKNOWN, head, null, null, head);
+        };
+    }
+
+    private static Route parseTree(String[] args) {
+        if (args.length < 2) {
+            return new Route(Action.TREE_HELP, "tree", null, null, null);
+        }
+        String sub = args[1].toLowerCase(Locale.ROOT);
+        return switch (sub) {
+            case "tag" -> new Route(Action.TAG, "tag",
+                    args.length > 2 ? args[2] : null, null, null);
+            case "restore" -> new Route(Action.RESTORE, "restore",
+                    args.length > 2 ? args[2] : null, null, null);
+            default -> new Route(Action.UNKNOWN, sub, null, null, sub);
+        };
+    }
+
+    /**
+     * Parses {@code commit} arguments. Supported forms:
+     * <ul>
+     *   <li>{@code commit} — default template message</li>
+     *   <li>{@code commit -m "message"} / {@code commit -m message words}</li>
+     *   <li>{@code commit "message words"} / {@code commit message words}</li>
+     * </ul>
+     * Quotes are literal characters in Bukkit/Bungee/Velocity args, so the
+     * tail is re-joined before quote stripping.
+     */
+    private static Route parseCommit(String[] args) {
+        if (args.length == 1) {
+            return new Route(Action.COMMIT, "commit", null, null, null);
+        }
+        String tail = join(args, 1);
+        String message;
+        if (tail.equals("-m") || tail.startsWith("-m ")) {
+            message = tail.length() > 2 ? tail.substring(3).trim() : "";
+        } else if (tail.startsWith("-")) {
+            return new Route(Action.COMMIT_USAGE, "commit", null, null, null);
+        } else {
+            message = tail.trim();
+        }
+        message = unquote(message);
+        if (message.isEmpty()) {
+            return new Route(Action.COMMIT_USAGE, "commit", null, null, null);
+        }
+        return new Route(Action.COMMIT, "commit", null, message, null);
+    }
+
+    private static String join(String[] args, int from) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < args.length; i++) {
+            if (i > from) {
+                sb.append(' ');
+            }
+            sb.append(args[i]);
+        }
+        return sb.toString();
+    }
+
+    /** Strips one pair of surrounding quotes, if present. */
+    static String unquote(String s) {
+        if (s.length() >= 2
+                && ((s.startsWith("\"") && s.endsWith("\""))
+                || (s.startsWith("'") && s.endsWith("'")))) {
+            return s.substring(1, s.length() - 1).trim();
+        }
+        return s;
+    }
+
+    /**
+     * Hierarchical tab-completion. {@code args} is the current argument
+     * vector (what the user has typed so far, including the partial token).
+     * Only valid next tokens at each depth are returned.
+     */
+    public static List<String> suggest(String[] args) {
+        if (args == null || args.length == 0) {
+            return CommandHelp.topLevel();
+        }
+        if (args.length == 1) {
+            return CommandHelp.topLevel().stream()
+                    .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT)))
+                    .toList();
+        }
+        // Second token: only "tree" has children worth completing.
+        String head = args[0].toLowerCase(Locale.ROOT);
+        if (args.length == 2 && head.equals("tree")) {
+            return CommandHelp.TREE_SUBCOMMANDS.stream()
+                    .filter(s -> s.startsWith(args[1].toLowerCase(Locale.ROOT)))
+                    .toList();
+        }
+        return List.of();
+    }
+}

@@ -147,6 +147,16 @@ response with ready-to-paste SpigotMC texts:
 - Velocity `@Plugin(version = "0.2.x")` literal must be bumped by hand each
   release alongside `project.version` in root build.gradle.
 
+## M9 additions (v0.2.18)
+
+- `CommandRouter` (core): single shared parse/route/suggest for all three
+  adapters — grouped hierarchy (`tree tag|restore`, `commit [-m]`),
+  hierarchical tab-completion, `Action` enum + `Route`. Adapters translate
+  `Route` → platform replies; new subcommands go here first.
+- `McGitCore.backupNow(trigger, commitMessage)` overload: verbatim
+  (secret-scrubbed) message via `scrubber.scrubFreeText`; `backup`/`commit`
+  both map to `mcgit.backup` node.
+
 ## M8 additions (v0.2.15)
 
 - Command aliases (core `commands.aliases` in mcgit.yml, default git+mg):

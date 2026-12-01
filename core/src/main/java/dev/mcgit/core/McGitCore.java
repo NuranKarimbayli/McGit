@@ -56,6 +56,8 @@ public final class McGitCore implements Closeable {
     /** Trigger/stats of the in-flight or most recent backup (single backup at a time). */
     private volatile BackupTrigger activeTrigger = BackupTrigger.MANUAL;
     private volatile BackupStats activeStats = BackupStats.EMPTY;
+    /** Custom commit message for the in-flight backup ({@code /mcgit commit -m}). */
+    private volatile String activeCommitMessage;
     private volatile long submittedNanos;
 
     public McGitCore(Path serverRoot, Path configFile, McGitLogger logger) {
@@ -173,12 +175,25 @@ public final class McGitCore implements Closeable {
      * {@link BackupResult} for listeners (Discord notifications, logs).
      */
     public CompletableFuture<BackupResult> backupNow(BackupTrigger trigger) {
+        return backupNow(trigger, null);
+    }
+
+    /**
+     * As {@link #backupNow(BackupTrigger)} but uses {@code commitMessage}
+     * verbatim (secret-scrubbed) instead of the {@code commit-message}
+     * template. {@code null}/blank falls back to the template.
+     */
+    public CompletableFuture<BackupResult> backupNow(BackupTrigger trigger,
+                                                     String commitMessage) {
         if (!isStarted()) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.SHUTTING_DOWN));
         }
         if (!busy.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.ALREADY_RUNNING));
         }
+        // Set only after winning the busy flag — an in-flight backup must
+        // never pick up a message meant for a rejected concurrent run.
+        activeCommitMessage = commitMessage;
         activeTrigger = trigger != null ? trigger : BackupTrigger.MANUAL;
         activeStats = BackupStats.EMPTY;
         submittedNanos = System.nanoTime();
@@ -468,7 +483,12 @@ public final class McGitCore implements Closeable {
                 preview = List.of();
             }
 
-            String message = renderMessage(cfg.commitMessage, cfg.branch);
+            // Custom message (/mcgit commit -m) is scrubbed like file content;
+            // otherwise render the configured template.
+            String custom = activeCommitMessage;
+            String message = custom != null && !custom.isBlank()
+                    ? scrubber.scrubFreeText(custom)
+                    : renderMessage(cfg.commitMessage, cfg.branch);
             GitService.CommitResult commit = git.commitAll(
                     message, cfg.authorName, cfg.authorEmail, scrubber, this::emitPhase);
 

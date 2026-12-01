@@ -36,7 +36,10 @@ class CommandHelpTest {
     void helpLinesAreLocalizedAndComplete() throws Exception {
         Messages en = load("en_us");
         List<String> lines = CommandHelp.lines(en);
-        assertEquals(CommandHelp.SUBCOMMANDS.size(), lines.size()); // header + subs minus help
+        // header + (top-level minus help) + tree group expands to 3 lines
+        int expected = 1 + (CommandHelp.TOP_LEVEL.size() - 1)
+                + (CommandHelp.TREE_SUBCOMMANDS.size() - 1 + 1); // tree→header+children
+        assertEquals(expected, lines.size());
         assertTrue(lines.get(0).contains("McGit"));
         for (String line : lines) {
             assertFalse(line.contains("help."), "unresolved key in: " + line);
@@ -53,29 +56,37 @@ class CommandHelpTest {
 
     @Test
     void suggestFiltersByPrefixCaseInsensitively() {
-        assertEquals(List.of("backup"), CommandHelp.suggest("b"));
-        assertEquals(List.of("status"), CommandHelp.suggest("STA"));
-        assertEquals(List.of("log", "last"), CommandHelp.suggest("l"));
-        assertEquals(CommandHelp.SUBCOMMANDS, CommandHelp.suggest(""));
-        assertEquals(CommandHelp.SUBCOMMANDS, CommandHelp.suggest(null));
-        assertTrue(CommandHelp.suggest("zzz").isEmpty());
+        assertEquals(List.of("backup"), CommandRouter.suggest(new String[]{"b"}));
+        assertEquals(List.of("status"), CommandRouter.suggest(new String[]{"STA"}));
+        assertEquals(List.of("log", "last"), CommandRouter.suggest(new String[]{"l"}));
+        assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(new String[]{}));
+        assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(null));
+        assertTrue(CommandRouter.suggest(new String[]{"zzz"}).isEmpty());
     }
 
     @Test
-    void suggestCoversEverySubcommand() {
-        // Every subcommand must be completable — including via aliases, since
-        // all adapters share this exact method.
-        for (String sub : CommandHelp.SUBCOMMANDS) {
-            assertTrue(CommandHelp.suggest(sub).contains(sub),
-                    "cannot complete " + sub);
-        }
+    void treeChildrenCompleteOnlyUnderTree() {
+        assertEquals(CommandHelp.TREE_SUBCOMMANDS,
+                CommandRouter.suggest(new String[]{"tree", ""}));
+        assertEquals(List.of("tag"),
+                CommandRouter.suggest(new String[]{"tree", "t"}));
+        // "tag"/"restore" are NOT top-level completions (they live under tree).
+        assertFalse(CommandRouter.suggest(new String[]{"t"})
+                .contains("tag"));
+        // Deeper args produce nothing.
+        assertTrue(CommandRouter.suggest(new String[]{"tree", "tag", "x"})
+                .isEmpty());
+        assertTrue(CommandRouter.suggest(new String[]{"commit", "-m"})
+                .isEmpty());
     }
 
     @Test
-    void helpCoversEverySubcommandExceptHelpItself() {
-        // CommandHelp skips the literal "help" entry; every other subcommand
-        // must have a help.<name> key in both bundled locales.
-        for (String sub : CommandHelp.SUBCOMMANDS) {
+    void helpCoversEveryRoutableSubcommand() {
+        // Every routed sub name must have a help.<name> key in both locales —
+        // top-level names plus the tree children.
+        List<String> names = new java.util.ArrayList<>(CommandHelp.TOP_LEVEL);
+        names.addAll(CommandHelp.TREE_SUBCOMMANDS);
+        for (String sub : names) {
             if (sub.equals("help")) {
                 continue;
             }
@@ -108,9 +119,10 @@ class CommandHelpTest {
 
     @Test
     void helpKeysExistInBundledResources() {
-        for (String key : List.of("help.header", "help.backup", "help.status",
-                "help.log", "help.last", "help.diff", "help.reload",
-                "command.unknown-subcommand")) {
+        for (String key : List.of("help.header", "help.backup", "help.commit",
+                "help.status", "help.log", "help.last", "help.diff", "help.tree",
+                "help.tag", "help.restore", "help.reload",
+                "command.unknown-subcommand", "command.commit-usage")) {
             assertTrue(hasKey("en_us", key), "en_us missing " + key);
             assertTrue(hasKey("ru_ru", key), "ru_ru missing " + key);
         }

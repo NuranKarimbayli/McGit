@@ -101,19 +101,42 @@ either way (env var / `token.local` + in-memory credentials only).
 
 ## Commands
 
+Subcommands are grouped by topic — `commit`/`backup` for snapshotting,
+`status`/`log`/`last`/`diff` for inspection, and the `tree` group for
+recovery points. Tab-completion is hierarchical: it only suggests valid
+next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
+
 | Command | Permission | Description |
 |---|---|---|
-| `/mcgit backup` | `mcgit.use` | Save worlds (backends) → commit → push |
-| `/mcgit status` | `mcgit.use` | Branch, HEAD, worktree state, remote |
-| `/mcgit log [n]` | `mcgit.use` | Last n commits (default 10, max 50) |
-| `/mcgit last` | `mcgit.use` | Result of the most recent backup |
-| `/mcgit diff` | `mcgit.use` | Dry-run preview of uncommitted changes |
-| `/mcgit tag <name>` | `mcgit.tag` | Create a named restore point at HEAD |
-| `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit/branch into `backups/restore-<ts>/` |
+| `/mcgit backup` | `mcgit.backup` | Save worlds (backends) → commit → push |
+| `/mcgit commit [-m "msg"]` | `mcgit.backup` | Backup with a custom commit message |
+| `/mcgit status` | `mcgit.status` | Branch, HEAD, worktree state, remote |
+| `/mcgit log [n]` | `mcgit.status` | Last n commits (default 10, max 50) |
+| `/mcgit last` | `mcgit.status` | Result of the most recent backup |
+| `/mcgit diff` | `mcgit.diff` | Dry-run preview of uncommitted changes |
+| `/mcgit tree tag <name>` | `mcgit.tag` | Create a named restore point at HEAD |
+| `/mcgit tree restore <ref>` | `mcgit.restore` | Extract a tag/commit/branch into `backups/restore-<ts>/` |
 | `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages, aliases and reschedule |
 | `/mcgit help` | `mcgit.use` | List all commands with descriptions |
 
+`tree tag` / `tree restore` also work as top-level `/mcgit tag` and
+`/mcgit restore` shorthands.
+
 Backends save all worlds before committing; proxies skip that step entirely.
+
+### Custom commit messages
+
+`/mcgit commit` runs a backup using the `git.commit-message` template from
+`mcgit.yml` (default `"mcgit backup {timestamp}"`). Pass `-m` for a custom
+message — quoted multi-word or bare words both work:
+
+```
+/mcgit commit -m "before world edit"
+/mcgit commit -m hotfix now
+/mcgit commit "manual snapshot"
+```
+
+The message is secret-scrubbed before committing, exactly like file content.
 
 ### Command aliases
 
@@ -157,11 +180,11 @@ your permissions plugin on proxies):
 | Node | Allows |
 |---|---|
 | `mcgit.use` | Run `/mcgit` at all |
-| `mcgit.backup` | `/mcgit backup` |
+| `mcgit.backup` | `/mcgit backup`, `/mcgit commit` |
 | `mcgit.status` | `/mcgit status`, `log`, `last` |
 | `mcgit.diff` | `/mcgit diff` |
-| `mcgit.tag` | `/mcgit tag` |
-| `mcgit.restore` | `/mcgit restore` |
+| `mcgit.tag` | `/mcgit tree tag` |
+| `mcgit.restore` | `/mcgit tree restore` |
 | `mcgit.reload` | `/mcgit reload` |
 | `mcgit.update.notify` | Receive update notifications in chat |
 | `mcgit.admin` | **Implies every node above** |

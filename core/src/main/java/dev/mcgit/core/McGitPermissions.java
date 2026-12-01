@@ -40,7 +40,7 @@ public final class McGitPermissions {
      */
     public static String requiredNode(String subcommand) {
         return switch (subcommand) {
-            case "backup" -> BACKUP;
+            case "backup", "commit" -> BACKUP;
             case "status", "log", "last" -> STATUS;
             case "diff" -> DIFF;
             case "tag" -> TAG;

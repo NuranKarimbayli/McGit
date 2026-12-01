@@ -1,9 +1,11 @@
 package dev.mcgit.bukkit;
 
 import dev.mcgit.core.BackupResult;
+import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.CommandHelp;
+import dev.mcgit.core.CommandRouter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
@@ -19,7 +21,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -52,50 +53,48 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        String sub = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
+        CommandRouter.Route route = CommandRouter.parse(args);
 
         // Granular per-subcommand permission; mcgit.admin implies all nodes.
-        String node = McGitPermissions.requiredNode(sub);
+        // route.sub() is the canonical name ("tag"/"restore" even under tree).
+        String node = McGitPermissions.requiredNode(route.sub());
         if (node != null && !hasPermission(sender, node)) {
             tell(sender, m().t("command.no-permission", "node", node));
             return true;
         }
 
-        switch (sub) {
-            case "backup" -> {
-                tell(sender, m().t("command.starting-backup"));
-                CompletableFuture<BackupResult> future = core.backupNow();
-                future.thenAccept(result -> reply(sender, describe(result, m())));
-            }
-            case "status" -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
-            case "diff" -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
-            case "tag" -> {
-                if (args.length < 2) {
+        switch (route.action()) {
+            case HELP -> CommandHelp.lines(m()).forEach(line -> tell(sender, line));
+            case BACKUP -> startBackup(sender, null);
+            case COMMIT -> startBackup(sender, route.message());
+            case COMMIT_USAGE -> tell(sender, m().t("command.commit-usage"));
+            case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
+            case DIFF -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
+            case TAG -> {
+                if (route.arg() == null) {
                     tell(sender, m().t("command.tag-usage"));
                     return true;
                 }
-                String name = args[1];
-                core.tag(name).thenAccept(r -> reply(sender, r.ok()
+                core.tag(route.arg()).thenAccept(r -> reply(sender, r.ok()
                         ? m().t("tag.created", "tag", r.tag(), "commit", r.detail())
                         : m().t("tag.failed", "detail", safe(r.detail()))));
             }
-            case "restore" -> {
-                if (args.length < 2) {
+            case RESTORE -> {
+                if (route.arg() == null) {
                     tell(sender, m().t("command.restore-usage"));
                     return true;
                 }
-                String ref = args[1];
-                core.restore(ref).thenAccept(r -> reply(sender, r.ok()
-                        ? m().t("restore.done", "ref", ref,
+                core.restore(route.arg()).thenAccept(r -> reply(sender, r.ok()
+                        ? m().t("restore.done", "ref", route.arg(),
                                 "files", String.valueOf(r.files()),
                                 "dir", "backups/" + r.dir().getFileName())
                         : m().t("restore.failed", "detail", safe(r.detail()))));
             }
-            case "log" -> {
+            case LOG -> {
                 int count = 10;
-                if (args.length > 1) {
+                if (route.arg() != null) {
                     try {
-                        count = Integer.parseInt(args[1]);
+                        count = Integer.parseInt(route.arg());
                     } catch (NumberFormatException e) {
                         tell(sender, m().t("command.log-count-usage"));
                         return true;
@@ -104,13 +103,13 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                 count = Math.min(Math.max(count, 1), 50);
                 core.log(count).thenAccept(commits -> reply(sender, describeLog(commits, m())));
             }
-            case "last" -> {
+            case LAST -> {
                 BackupResult last = core.lastResult();
                 reply(sender, last == null
                         ? m().t("command.no-backup-yet")
                         : m().t("command.last-backup", "result", describe(last, m())));
             }
-            case "reload" -> {
+            case RELOAD -> {
                 try {
                     plugin.reloadCore();
                     reply(sender, m().t("command.reloaded"));
@@ -119,13 +118,27 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                             e.getMessage() != null ? e.getMessage() : "unknown"));
                 }
             }
-            case "help" -> CommandHelp.lines(m()).forEach(line -> tell(sender, line));
-            default -> {
-                tell(sender, m().t("command.unknown-subcommand", "sub", args[0]));
+            case TREE_HELP -> {
+                tell(sender, m().t("help.tree"));
+                tell(sender, m().t("help.tag"));
+                tell(sender, m().t("help.restore"));
+            }
+            case UNKNOWN -> {
+                tell(sender, m().t("command.unknown-subcommand", "sub", route.unknown()));
                 plugin.playErrorSound(sender);
             }
         }
         return true;
+    }
+
+    /** Shared backup kickoff for {@code backup} and {@code commit -m}. */
+    private void startBackup(CommandSender sender, String message) {
+        tell(sender, m().t("command.starting-backup"));
+        McGitCore core = plugin.core();
+        CompletableFuture<BackupResult> future = message == null
+                ? core.backupNow()
+                : core.backupNow(BackupTrigger.MANUAL, message);
+        future.thenAccept(result -> reply(sender, describe(result, m())));
     }
 
     /** Node check where {@code mcgit.admin} satisfies every requirement. */
@@ -232,10 +245,10 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     @Override
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                                 @NotNull String label, @NotNull String[] args) {
-        if (args.length == 1) {
-            // Shared suggestion logic — identical for /mcgit and every alias.
-            // Subcommands the sender can't run are filtered out.
-            return CommandHelp.suggest(args[0]).stream()
+        if (args.length <= 1) {
+            // Hierarchical shared suggestions — identical for /mcgit and
+            // every alias; permission-filtered per resolved subcommand.
+            return CommandRouter.suggest(args).stream()
                     .filter(sub -> {
                         String node = McGitPermissions.requiredNode(sub);
                         return node == null || hasPermission(sender, node);
