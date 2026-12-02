@@ -5,9 +5,13 @@ plugins {
 dependencies {
     implementation project(':core')
 
-    // Velocity 3.4.x API — last Java-17-compatible line (Velocity 4.x requires
-    // Java 25). Compiling against 3.4.0 keeps the plugin loadable on Velocity
-    // 3.4/3.5 servers running Java 17+.
+    // Velocity 3.4.x API — compiled to Java 17 bytecode. The plugin only uses
+    // API surfaces verified signature-identical across Velocity 3.4/3.5
+    // (Adventure 4) and 4.x (Adventure 5, Java 25 runtime): SimpleCommand,
+    // CommandManager, Scheduler, proxy events, and
+    // LegacyComponentSerializer.legacyAmpersand()/deserialize — so this one
+    // jar runs on Velocity 3.4, 3.5, and 4.x. Compiling against 3.4.0 (not
+    // 4.x) keeps the Adventure-4 references valid on 3.4 servers too.
     compileOnly 'com.velocitypowered:velocity-api:3.4.0'
 }
 

@@ -30,10 +30,13 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
   thread. Built with the
   Shadow plugin → `bukkit/build/libs/McGit-Bukkit-<ver>.jar`; all third-party
   packages relocated under `dev.mcgit.libs.*`.
-- `velocity/` — Velocity 3.4/3.5 adapter (done): `velocity-plugin.json`,
-  `SimpleCommand`-based `/mcgit`, MiniMessage replies, no `WorldSaver`.
-  NOTE: compiled against `velocity-api:3.4.0` (Java 17); Velocity 4.x requires
-  Java 25 and is NOT supported yet.
+- `velocity/` — Velocity 3.4/3.5/4.x adapter: `velocity-plugin.json`,
+  `SimpleCommand`-based `/mcgit`, Adventure legacy serializer replies, no
+  `WorldSaver`. Compiled against `velocity-api:3.4.0` (Java 17 bytecode) —
+  verified signature-identical on 4.x (Adventure 5, Java 25 runtime), so
+  ONE jar serves all Velocity versions. Do NOT bump the compile dep to
+  4.x: that would emit Adventure-5-only references and could break 3.4.
+  If new API calls are added, re-verify them against both API jars.
 - `bungee/` — BungeeCord/Waterfall adapter (done): `plugin.yml` descriptor,
   `Command` subclass, `TaskScheduler` reply hop, `TextComponent.fromLegacyText`
   for §-coded messages (sendMessage(String) is deprecated in the API).

@@ -27,7 +27,7 @@ McGit manages a real `.git` repository inside your server directory. Everything 
 | ----------- | ------- |
 | Java        | 17+     |
 | Minecraft   | 1.20+ (Bukkit `api-version: '1.20'`) |
-| Proxy       | Velocity 3.4/3.5 or BungeeCord/Waterfall (Java 17+) |
+| Proxy       | Velocity 3.4/3.5/4.x or BungeeCord/Waterfall (Java 17+; Velocity 4.x itself needs Java 25) |
 
 ## Next steps
 

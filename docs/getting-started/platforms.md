@@ -20,7 +20,7 @@ McGit is a Gradle multi-module project: a shared `core` module plus one thin ada
 
 ## Velocity notes
 
-* Built against `velocity-api:3.4.0`; runs on Velocity 3.4/3.5 with Java 17+. Velocity 4.x requires Java 25 — unsupported for now.
+* Built against `velocity-api:3.4.0` (Java 17 bytecode) and verified to run on Velocity **3.4, 3.5, and 4.x** — the adapter only uses API signatures identical across those versions. Velocity 4.x itself requires Java 25 (a Velocity requirement, not a plugin one).
 * `org.slf4j` is intentionally not bundled/relocated — Velocity injects it.
 
 ## BungeeCord notes

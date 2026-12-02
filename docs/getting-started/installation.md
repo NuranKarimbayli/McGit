@@ -7,10 +7,10 @@ McGit ships as a shaded plugin jar per platform. Download the jar matching your 
 | Platform | Jar | Drop into |
 | -------- | --- | --------- |
 | Bukkit / Spigot / Paper / Purpur / Folia | `McGit-Bukkit-<version>.jar` | `plugins/` |
-| Velocity 3.4 / 3.5 | `McGit-Velocity-<version>.jar` | `plugins/` |
+| Velocity 3.4 / 3.5 / 4.x | `McGit-Velocity-<version>.jar` | `plugins/` |
 | BungeeCord / Waterfall | `McGit-Bungee-<version>.jar` | `plugins/` |
 
-> **Velocity note:** McGit is compiled against the Velocity 3.4 API (Java 17). Velocity 4.x requires Java 25 and is **not** supported yet.
+> **Velocity note:** one jar covers Velocity 3.4, 3.5, and 4.x. Velocity 4.x requires Java 25 — install Java 25 to run Velocity 4 itself; the plugin's Java 17 bytecode runs fine on it.
 
 ## Requirements
 

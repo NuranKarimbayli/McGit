@@ -54,7 +54,7 @@
 | Platform | Artifact | Deploy to | Notes |
 |---|---|---|---|
 | Spigot / Paper / Purpur / Folia | `McGit-Bukkit-<version>.jar` | `plugins/` | World saving, BossBar, error sound; Folia supported |
-| Velocity | `McGit-Velocity-<version>.jar` | `plugins/` | **3.4/3.5 only** — Velocity 4.x needs Java 25, unsupported |
+| Velocity | `McGit-Velocity-<version>.jar` | `plugins/` | 3.4/3.5/4.x — one jar for all |
 | BungeeCord / Waterfall | `McGit-Bungee-<version>.jar` | `plugins/` | Proxy root is the repo root |
 
 - **Minecraft:** 1.20+ (`api-version: '1.20'`)
@@ -470,10 +470,12 @@ Outputs (in each module's `build/libs/`):
 | File | Deploy to |
 |---|---|
 | `McGit-Bukkit-<version>.jar` | `plugins/` on Spigot/Paper |
-| `McGit-Velocity-<version>.jar` | `plugins/` on Velocity **3.4/3.5** |
+| `McGit-Velocity-<version>.jar` | `plugins/` on Velocity **3.4/3.5/4.x** |
 | `McGit-Bungee-<version>.jar` | `plugins/` on BungeeCord/Waterfall |
 
-> Velocity 4.x requires Java 25 and is **not** supported by the current adapter.
+> One Velocity jar covers 3.4, 3.5, and 4.x: the adapter only uses API
+> signatures verified identical across those versions (Velocity 4.x itself
+> requires Java 25 — a Velocity requirement, not a plugin one).
 
 ## Architecture
 
@@ -482,7 +484,7 @@ core/       platform-agnostic: McGitCore, GitService (JGit), SecretsScrubber,
             IgnoreManager, McGitConfig(Loader), CommandRouter, CommandHelp,
             LanguageManager/Messages, WorldSaver, McGitLogger
 bukkit/     Spigot/Paper adapter (plugin.yml, WorldSaver = world.save())
-velocity/   Velocity 3.4/3.5 adapter (velocity-plugin.json, SimpleCommand)
+velocity/   Velocity 3.4/3.5/4.x adapter (velocity-plugin.json, SimpleCommand)
 bungee/     BungeeCord/Waterfall adapter (plugin.yml, Command)
 ```
 
@@ -527,7 +529,7 @@ Verifies the plugin end-to-end on a real server before production use.
    again → `Nothing to commit.`
 
 Repeat with `velocity/build/libs/McGit-Velocity-<version>.jar` on a Velocity
-3.4/3.5 proxy and `bungee/build/libs/McGit-Bungee-<version>.jar` on Waterfall —
+3.4/3.5/4.x proxy and `bungee/build/libs/McGit-Bungee-<version>.jar` on Waterfall —
 same steps, proxy root instead of server root.
 
 ## Contributing
