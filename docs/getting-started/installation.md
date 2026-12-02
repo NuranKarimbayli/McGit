@@ -6,7 +6,7 @@ McGit ships as a shaded plugin jar per platform. Download the jar matching your 
 
 | Platform | Jar | Drop into |
 | -------- | --- | --------- |
-| Bukkit / Spigot / Paper / Purpur | `McGit-Bukkit-<version>.jar` | `plugins/` |
+| Bukkit / Spigot / Paper / Purpur / Folia | `McGit-Bukkit-<version>.jar` | `plugins/` |
 | Velocity 3.4 / 3.5 | `McGit-Velocity-<version>.jar` | `plugins/` |
 | BungeeCord / Waterfall | `McGit-Bungee-<version>.jar` | `plugins/` |
 

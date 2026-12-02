@@ -7,7 +7,7 @@ McGit is a Gradle multi-module project: a shared `core` module plus one thin ada
 | Platform | Deploy target | Java | Minecraft | Extras |
 | -------- | ------------- | ---- | --------- | ------ |
 | **Core** | library | 17+ | — | shared logic: git, config, localization |
-| **Bukkit / Spigot / Paper / Purpur** | `plugins/` | 17+ | 1.20+ | BossBar progress, error sounds, world save, alias registration |
+| **Bukkit / Spigot / Paper / Purpur / Folia** | `plugins/` | 17+ | 1.20+ | BossBar progress, error sounds, world save, alias registration |
 | **Velocity** | `plugins/` | 17+ | proxy | MiniMessage replies, `PostLoginEvent` update notices |
 | **BungeeCord / Waterfall** | `plugins/` | 17+ | proxy | `TaskScheduler` replies, `PostLoginEvent` update notices |
 
@@ -16,6 +16,7 @@ McGit is a Gradle multi-module project: a shared `core` module plus one thin ada
 * `plugin.yml` declares `api-version: '1.20'` — the plugin cannot load on servers older than 1.20.
 * Custom command aliases (`/git`, `/mg`, your own) are registered through CraftBukkit's command map via reflection; on exotic forks that lack it, aliases degrade gracefully to `/mcgit` with a console warning.
 * BossBar progress and error sounds are Bukkit-only — proxies have no player sound/BossBar API and no-op safely.
+* **Folia** is supported: `plugin.yml` declares `folia-supported: true`, and all scheduling goes through a `Sync` helper that routes world saves, timers, and command-map work to Folia's global region scheduler while player-bound sends/sounds use each entity's region scheduler. On Spigot (no Folia API) it transparently falls back to the classic Bukkit scheduler.
 
 ## Velocity notes
 

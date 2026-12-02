@@ -2,7 +2,7 @@
 
 McGit backs up your Minecraft server's configuration, plugins' configs, and scripts into a **Git repository** — one branch per server — with automatic commits, safe restores, secret redaction, and multi-server visibility.
 
-It runs on **Bukkit/Spigot/Paper**, **Velocity**, and **BungeeCord/Waterfall**, sharing one platform-agnostic core (`core/`) with thin adapters per platform.
+It runs on **Bukkit/Spigot/Paper/Folia**, **Velocity**, and **BungeeCord/Waterfall**, sharing one platform-agnostic core (`core/`) with thin adapters per platform.
 
 ## What it does
 

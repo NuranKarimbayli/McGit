@@ -53,7 +53,7 @@
 
 | Platform | Artifact | Deploy to | Notes |
 |---|---|---|---|
-| Spigot / Paper / Purpur | `McGit-Bukkit-<version>.jar` | `plugins/` | World saving, BossBar, error sound |
+| Spigot / Paper / Purpur / Folia | `McGit-Bukkit-<version>.jar` | `plugins/` | World saving, BossBar, error sound; Folia supported |
 | Velocity | `McGit-Velocity-<version>.jar` | `plugins/` | **3.4/3.5 only** — Velocity 4.x needs Java 25, unsupported |
 | BungeeCord / Waterfall | `McGit-Bungee-<version>.jar` | `plugins/` | Proxy root is the repo root |
 

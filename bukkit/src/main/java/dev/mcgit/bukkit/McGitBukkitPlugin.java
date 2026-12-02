@@ -19,7 +19,6 @@ import org.bukkit.command.Command;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.Sound;
 
 import java.io.IOException;
@@ -38,12 +37,12 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
     private volatile McGitCore core;
     private Path serverRoot;
-    private BukkitTask autoBackupTask;
+    private Sync.Cancelable autoBackupTask;
     private DebouncedBackup debouncer;
     private BossBarManager bossBars;
     private DiscordNotifier discord;
     private UpdateChecker updates;
-    private BukkitTask updateTask;
+    private Sync.Cancelable updateTask;
     private volatile Messages messages = Messages.empty();
     private McGitCommand executor;
     /** Alias name → the Command instance we registered (for safe removal). */
@@ -88,9 +87,10 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     }
 
     /**
-     * Registers the repeating backup task on the main-thread scheduler.
-     * backupNow() must run on the main thread so WorldSaver is safe; the git
-     * work itself still happens on the core's async thread.
+     * Registers the repeating backup task on the global-region scheduler
+     * (main thread on classic Bukkit/Paper — Folia has no main thread).
+     * backupNow() must run there so WorldSaver is safe; the git work itself
+     * still happens on the core's async thread.
      */
     private void scheduleAutoBackup() {
         if (autoBackupTask != null) {
@@ -105,8 +105,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         }
         if (cfg.autoBackupMode == McGitConfig.AutoBackupMode.INTERVAL) {
             long periodTicks = minutes * 60L * 20L;
-            autoBackupTask = Bukkit.getScheduler().runTaskTimer(this, this::runScheduledBackup,
-                    periodTicks, periodTicks);
+            autoBackupTask = Sync.timer(this, periodTicks, periodTicks,
+                    this::runScheduledBackup);
             getLogger().info("Auto-backup scheduled every " + minutes + " minute(s)");
             return;
         }
@@ -114,8 +114,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         // the change signature settles for settle-minutes or max-wait hits.
         debouncer = new DebouncedBackup(cfg.debounceSettleMinutes, minutes);
         long periodTicks = cfg.debounceCheckMinutes * 60L * 20L;
-        autoBackupTask = Bukkit.getScheduler().runTaskTimer(this, this::runDebouncedCheck,
-                periodTicks, periodTicks);
+        autoBackupTask = Sync.timer(this, periodTicks, periodTicks,
+                this::runDebouncedCheck);
         getLogger().info("Debounced auto-backup: check every " + cfg.debounceCheckMinutes
                 + " min, settle " + cfg.debounceSettleMinutes
                 + " min, max-wait " + minutes + " min");
@@ -136,7 +136,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
             // Guard against a stale debouncer: /mcgit reload swaps the
             // instance — an in-flight callback must not fire on the new core.
             if (debouncer == d && d.tick(sig != null, sig, System.nanoTime())) {
-                Bukkit.getScheduler().runTask(this, this::runScheduledBackup);
+                Sync.run(this, this::runScheduledBackup);
             }
         });
     }
@@ -274,8 +274,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         int hours = cfg.updateCheckIntervalHours;
         if (hours > 0) {
             long periodTicks = hours * 3600L * 20L;
-            updateTask = Bukkit.getScheduler().runTaskTimer(this,
-                    this::checkForUpdates, periodTicks, periodTicks);
+            updateTask = Sync.timer(this, periodTicks, periodTicks,
+                    this::checkForUpdates);
         }
     }
 
@@ -287,7 +287,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         }
         u.check().thenAccept(info -> {
             if (info != null) {
-                Bukkit.getScheduler().runTask(this, () -> announceUpdate(info));
+                Sync.run(this, () -> announceUpdate(info));
             }
         });
     }
@@ -306,7 +306,9 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.hasPermission(McGitPermissions.UPDATE_NOTIFY)
                     || player.hasPermission(McGitPermissions.ADMIN)) {
-                player.sendMessage(ChatColor.translateAlternateColorCodes('&', message));
+                // Player-bound send — entity scheduler on Folia.
+                Sync.forPlayer(this, player, () -> player.sendMessage(
+                        ChatColor.translateAlternateColorCodes('&', message)));
             }
         }
     }

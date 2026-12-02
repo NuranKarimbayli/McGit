@@ -19,8 +19,15 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
 - `core/` — platform-agnostic: `McGitCore` (facade), `GitService` (JGit),
   `SecretsScrubber`, `IgnoreManager`, `McGitConfig(Loader)`, `BackupResult`,
   `RepoInfo`, `WorldSaver`, `McGitLogger`.
-- `bukkit/` — Spigot/Paper adapter (done): `plugin.yml`, `/mcgit` command,
-  `WorldSaver` → per-world `save()` + `Bukkit.savePlayers()`. Built with the
+- `bukkit/` — Spigot/Paper/Folia adapter: `plugin.yml` (`folia-supported:
+  true`), `/mcgit` command, `WorldSaver` → per-world `save()` +
+  `Bukkit.savePlayers()`. ALL scheduler access goes through `Sync` — it
+  probes `Bukkit.getGlobalRegionScheduler()` once (absent on Spigot →
+  classic `BukkitScheduler` fallback). On Folia: global work (timers,
+  world saves, command map, BossBar drain) → global region scheduler;
+  player-bound sends/sounds → `Entity#getScheduler` via `Sync.forPlayer`.
+  Never call `Bukkit.getScheduler()` or player methods off the owning
+  thread. Built with the
   Shadow plugin → `bukkit/build/libs/McGit-Bukkit-<ver>.jar`; all third-party
   packages relocated under `dev.mcgit.libs.*`.
 - `velocity/` — Velocity 3.4/3.5 adapter (done): `velocity-plugin.json`,

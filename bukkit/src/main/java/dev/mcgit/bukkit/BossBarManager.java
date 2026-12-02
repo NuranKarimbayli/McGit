@@ -12,7 +12,6 @@ import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -55,9 +54,9 @@ final class BossBarManager implements BackupListener {
 
     private BossBar bar;
     private final List<UUID> viewers = new ArrayList<>();
-    private BukkitTask animator;
-    private BukkitTask drainer;
-    private BukkitTask hideTask;
+    private Sync.Cancelable animator;
+    private Sync.Cancelable drainer;
+    private Sync.Cancelable hideTask;
 
     private BackupPhase currentPhase;
     private double progress;
@@ -111,7 +110,7 @@ final class BossBarManager implements BackupListener {
             return;
         }
         try {
-            drainer = Bukkit.getScheduler().runTaskTimer(plugin, this::drain, 1L, 1L);
+            drainer = Sync.timer(plugin, 1L, 1L, this::drain);
         } catch (IllegalStateException | IllegalArgumentException e) {
             // Server shutting down — drop the event.
         }
@@ -233,7 +232,7 @@ final class BossBarManager implements BackupListener {
             return;
         }
         // ~10 updates/sec: ease toward target + refresh {elapsed} in title.
-        animator = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        animator = Sync.timer(plugin, 2L, 2L, () -> {
             if (bar == null) {
                 return;
             }
@@ -247,7 +246,7 @@ final class BossBarManager implements BackupListener {
             // Refresh title placeholders that change over time ({elapsed}).
             BossBarConfig.Stage stage = config.stage(currentPhase);
             bar.setTitle(render(stage.title()));
-        }, 2L, 2L);
+        });
     }
 
     private void scheduleHide() {
@@ -255,16 +254,16 @@ final class BossBarManager implements BackupListener {
             hideTask.cancel();
         }
         long delayTicks = Math.max(20L, config.hideDelaySeconds * 20L);
-        hideTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        hideTask = Sync.later(plugin, delayTicks, () -> {
             cleanup();
             stopDrainer();
-        }, delayTicks);
+        });
     }
 
-    /** Removes the bar, cancels tasks. Safe from any thread via runTask. */
+    /** Removes the bar, cancels tasks. Safe from any thread via Sync. */
     void cleanup() {
         try {
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            Sync.run(plugin, () -> {
                 stopDrainer();
                 if (animator != null) {
                     animator.cancel();
@@ -339,12 +338,15 @@ final class BossBarManager implements BackupListener {
         for (UUID id : viewers) {
             Player p = Bukkit.getPlayer(id);
             if (p != null && p.isOnline()) {
-                try {
-                    p.playSound(p.getLocation(), sound,
-                            org.bukkit.SoundCategory.MASTER, s.volume(), s.pitch());
-                } catch (Throwable ignored) {
-                    // Invalid sound on this server version — skip silently.
-                }
+                // Sound is player-bound — entity scheduler on Folia.
+                Sync.forPlayer(plugin, p, () -> {
+                    try {
+                        p.playSound(p.getLocation(), sound,
+                                org.bukkit.SoundCategory.MASTER, s.volume(), s.pitch());
+                    } catch (Throwable ignored) {
+                        // Invalid sound on this server version — skip silently.
+                    }
+                });
             }
         }
     }

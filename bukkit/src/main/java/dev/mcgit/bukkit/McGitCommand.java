@@ -12,7 +12,6 @@ import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
 import dev.mcgit.core.RepoInfo;
-import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -116,12 +115,22 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                         : m().t("command.last-backup", "result", describe(last, m())));
             }
             case RELOAD -> {
-                try {
-                    plugin.reloadCore();
-                    reply(sender, m().t("command.reloaded"));
-                } catch (Exception e) {
-                    reply(sender, m().t("command.reload-failed", "error",
-                            e.getMessage() != null ? e.getMessage() : "unknown"));
+                // reloadCore reschedules timers and re-registers the command
+                // map — global state that must run on the global region
+                // thread on Folia (command dispatch may be a region thread).
+                Runnable doReload = () -> {
+                    try {
+                        plugin.reloadCore();
+                        reply(sender, m().t("command.reloaded"));
+                    } catch (Exception e) {
+                        reply(sender, m().t("command.reload-failed", "error",
+                                e.getMessage() != null ? e.getMessage() : "unknown"));
+                    }
+                };
+                if (Sync.modern()) {
+                    Sync.run(plugin, doReload);
+                } else {
+                    doReload.run();
                 }
             }
             case TREE_HELP -> {
@@ -141,10 +150,17 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     private void startBackup(CommandSender sender, String message, String path) {
         tell(sender, m().t("command.starting-backup"));
         McGitCore core = plugin.core();
-        CompletableFuture<BackupResult> future = core.backupNow(
-                BackupTrigger.MANUAL, message,
-                path == null || path.isBlank() ? null : List.of(path));
-        future.thenAccept(result -> reply(sender, describe(result, m())));
+        java.util.function.Supplier<CompletableFuture<BackupResult>> start =
+                () -> core.backupNow(BackupTrigger.MANUAL, message,
+                        path == null || path.isBlank() ? null : List.of(path));
+        // World save + git kickoff must run on the global region thread on
+        // Folia — player commands dispatch on a region thread.
+        if (Sync.modern()) {
+            Sync.run(plugin, () -> start.get().thenAccept(
+                    result -> reply(sender, describe(result, m()))));
+        } else {
+            start.get().thenAccept(result -> reply(sender, describe(result, m())));
+        }
     }
 
     /** Node check where {@code mcgit.admin} satisfies every requirement. */
@@ -158,9 +174,14 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     }
 
     private void reply(CommandSender sender, String message) {
-        // Git callbacks run on the mcgit-git thread; Bukkit API needs main.
-        Bukkit.getScheduler().runTask(plugin,
-                () -> sender.sendMessage(color(plugin.prefix() + message)));
+        // Git callbacks run on the mcgit-git thread; player-bound sends go
+        // through the entity scheduler on Folia, global/main elsewhere.
+        String text = color(plugin.prefix() + message);
+        if (sender instanceof Player p) {
+            Sync.forPlayer(plugin, p, () -> p.sendMessage(text));
+        } else {
+            Sync.run(plugin, () -> sender.sendMessage(text));
+        }
     }
 
     /** Translates legacy {@code &} color codes to § (prefix already uses §). */
