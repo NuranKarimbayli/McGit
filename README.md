@@ -427,15 +427,16 @@ the channel. Blank or non-HTTPS webhook URLs are a silent no-op.
 
 ## Languages & localization
 
-McGit ships with `en_us.yml`, `ru_ru.yml`, and `tr_tr.yml` (English,
-Russian, Turkish). On startup the plugin creates
+McGit ships with `en_us.yml`, `ru_ru.yml`, `tr_tr.yml`, and `es_es.yml`
+(English, Russian, Turkish, Spanish — thanks to @stan8dad2). On startup the
+plugin creates
 `languages/` inside its data folder and extracts the bundled files there —
 existing files are **never overwritten**, so your edits survive updates.
 
 Select a language in `mcgit.yml` (applies on `/mcgit reload`):
 
 ```yaml
-language: "en_us"   # or "ru_ru", "tr_tr", or any custom <locale>.yml you add
+language: "en_us"   # or "ru_ru", "tr_tr", "es_es", or any custom <locale>.yml you add
 ```
 
 ### Custom translations
@@ -537,7 +538,7 @@ same steps, proxy root instead of server root.
   `velocity-api:3.4.0` for Velocity.
 - All user-facing strings must go through `messages().t(key, ...)` — add new
   keys to `core/src/main/resources/languages/en_us.yml` **and** `ru_ru.yml` /
-  `tr_tr.yml`; missing keys fall back to `en_us` automatically.
+  `tr_tr.yml` / `es_es.yml`; missing keys fall back to `en_us` automatically.
 - New subcommands start in `core`'s `CommandRouter` — adapters translate the
   `Route` result; keep tab-completion hierarchical.
 - See `AGENTS.md` for module layout, threading invariants, and release

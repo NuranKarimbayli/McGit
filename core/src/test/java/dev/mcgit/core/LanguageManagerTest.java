@@ -39,14 +39,17 @@ class LanguageManagerTest {
         Path en = lm.dir().resolve("en_us.yml");
         Path ru = lm.dir().resolve("ru_ru.yml");
         Path tr = lm.dir().resolve("tr_tr.yml");
+        Path es = lm.dir().resolve("es_es.yml");
         assertTrue(Files.isRegularFile(en));
         assertTrue(Files.isRegularFile(ru));
         assertTrue(Files.isRegularFile(tr));
+        assertTrue(Files.isRegularFile(es));
         String enText = Files.readString(en);
         assertTrue(enText.contains("command.not-running"));
         assertTrue(enText.contains("update.available"));
         assertTrue(Files.readString(ru).contains("command.not-running"));
         assertTrue(Files.readString(tr).contains("command.not-running"));
+        assertTrue(Files.readString(es).contains("command.not-running"));
     }
 
     @Test
@@ -91,6 +94,18 @@ class LanguageManagerTest {
         // tr_tr covers every bundled key — placeholders substitute cleanly.
         String msg = m.t("result.failed", "detail", "disk full");
         assertTrue(msg.contains("başarısız"));
+        assertTrue(msg.contains("disk full"));
+    }
+
+    @Test
+    void loadsSpanishLocale() throws Exception {
+        LanguageManager lm = manager();
+        lm.ensureDefaults(QUIET);
+        Messages m = lm.load("es_es", QUIET);
+        assertEquals("&cMcGit no se está ejecutando.", m.t("command.not-running"));
+        // es_es covers every bundled key — placeholders substitute cleanly.
+        String msg = m.t("result.failed", "detail", "disk full");
+        assertTrue(msg.contains("copia de seguridad"));
         assertTrue(msg.contains("disk full"));
     }
 

@@ -135,7 +135,8 @@ response with ready-to-paste SpigotMC texts:
 ## M7 additions (v0.2.13)
 
 - Localization (core): `LanguageManager` + `Messages` in `core`; bundled
-  `core/src/main/resources/languages/{en_us,ru_ru}.yml` are extracted to the
+  `core/src/main/resources/languages/{en_us,ru_ru,tr_tr,es_es}.yml` are
+  extracted to the
   plugin-data `languages/` dir on startup (never overwritten). `mcgit.yml` →
   `language` selects the locale; custom `<locale>.yml` files allowed
   (sanitize normalizes `-`→`_`, rejects traversal). Missing keys/files fall

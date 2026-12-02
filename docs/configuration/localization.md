@@ -9,6 +9,7 @@ McGit's user-facing strings are fully localized — command responses, help text
 | `en_us.yml` | English (default, fallback) |
 | `ru_ru.yml` | Русский |
 | `tr_tr.yml` | Türkçe |
+| `es_es.yml` | Español (thanks to @stan8dad2) |
 
 Bundled files are extracted to `<plugin-data>/languages/` on startup **without overwriting** your edits.
 
