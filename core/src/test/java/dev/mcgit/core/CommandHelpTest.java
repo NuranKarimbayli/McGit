@@ -58,7 +58,8 @@ class CommandHelpTest {
     void suggestFiltersByPrefixCaseInsensitively() {
         assertEquals(List.of("backup"), CommandRouter.suggest(new String[]{"b"}));
         assertEquals(List.of("status"), CommandRouter.suggest(new String[]{"STA"}));
-        assertEquals(List.of("log", "last"), CommandRouter.suggest(new String[]{"l"}));
+        assertEquals(List.of("log", "last", "lang"),
+                CommandRouter.suggest(new String[]{"l"}));
         assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(new String[]{}));
         assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(null));
         assertTrue(CommandRouter.suggest(new String[]{"zzz"}).isEmpty());
@@ -123,7 +124,8 @@ class CommandHelpTest {
     void helpKeysExistInBundledResources() {
         for (String key : List.of("help.header", "help.backup", "help.commit",
                 "help.status", "help.log", "help.last", "help.diff", "help.tree",
-                "help.tag", "help.restore", "help.reload",
+                "help.tag", "help.restore", "help.reload", "help.lang",
+                "lang.usage", "lang.switched", "lang.unknown",
                 "command.unknown-subcommand", "command.commit-usage")) {
             assertTrue(hasKey("en_us", key), "en_us missing " + key);
             assertTrue(hasKey("ru_ru", key), "ru_ru missing " + key);

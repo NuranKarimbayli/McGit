@@ -17,6 +17,7 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 | `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit into `backups/restore-<timestamp>/` — never overwrites live files. |
 | `/mcgit doctor` | `mcgit.doctor` | Repository health audit (see [Repository doctor](doctor.md)). |
 | `/mcgit dashboard` | `mcgit.dashboard` | Multi-server status (see [Multi-server dashboard](dashboard.md)). |
+| `/mcgit lang [locale]` | `mcgit.lang` | Switch UI language — writes `language:` into `mcgit.yml` (or `secrets.local.yml` when it owns the key) and applies immediately, no reload needed. Bare `/mcgit lang` shows the active language and available `languages/*.yml` files. |
 | `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, language, BossBar and Discord config. |
 | `/mcgit help` | `mcgit.use` | Localized help text. |
 
@@ -40,6 +41,7 @@ Completion is hierarchical — it only suggests valid next tokens at each depth:
 * `/mcgit <TAB>` → top-level subcommands (permission-filtered).
 * `/mcgit tree <TAB>` → only `tag` / `restore`.
 * `/mcgit backup <TAB>` → real directories/files under the server root (multi-level).
+* `/mcgit lang <TAB>` → locales from `languages/*.yml`, scanned live (new custom files appear without restart).
 * Argument positions complete nothing.
 
 ## Permissions
@@ -54,6 +56,7 @@ Completion is hierarchical — it only suggests valid next tokens at each depth:
 | `mcgit.restore` | `restore`, `tree restore` |
 | `mcgit.doctor` | `doctor` |
 | `mcgit.dashboard` | `dashboard` |
+| `mcgit.lang` | `lang` |
 | `mcgit.reload` | `reload` |
 | `mcgit.admin` | Implies all of the above |
 | `mcgit.update.notify` | Update-available notifications |

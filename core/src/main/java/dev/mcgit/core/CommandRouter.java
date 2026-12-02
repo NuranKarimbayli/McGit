@@ -16,6 +16,7 @@ import java.util.Locale;
  *   /mcgit status|log|last|diff       read-only inspection
  *   /mcgit doctor                     repository health &amp; size audit
  *   /mcgit dashboard                  multi-server backup status overview
+ *   /mcgit lang &lt;locale&gt;            switch UI language (languages/*.yml)
  *   /mcgit tree tag &lt;name&gt;           named restore point at HEAD
  *   /mcgit tree restore &lt;ref&gt;        extract ref into backups/restore-ts/
  *   /mcgit reload|help
@@ -26,7 +27,7 @@ public final class CommandRouter {
 
     public enum Action {
         HELP, BACKUP, COMMIT, COMMIT_USAGE, STATUS, LOG, LAST, DIFF,
-        DOCTOR, DASHBOARD, TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
+        DOCTOR, DASHBOARD, LANG, TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
     }
 
     /**
@@ -64,6 +65,8 @@ public final class CommandRouter {
             case "diff" -> new Route(Action.DIFF, "diff", null, null, null);
             case "doctor" -> new Route(Action.DOCTOR, "doctor", null, null, null);
             case "dashboard" -> new Route(Action.DASHBOARD, "dashboard", null, null, null);
+            case "lang" -> new Route(Action.LANG, "lang",
+                    args.length > 1 ? args[1] : null, null, null);
             case "reload" -> new Route(Action.RELOAD, "reload", null, null, null);
             case "tree" -> parseTree(args);
             case "tag" -> new Route(Action.TAG, "tag",

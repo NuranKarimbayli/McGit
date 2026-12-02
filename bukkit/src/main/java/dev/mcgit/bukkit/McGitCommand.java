@@ -75,6 +75,32 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case LANG -> {
+                String arg = route.arg();
+                if (arg == null || arg.isBlank()) {
+                    tell(sender, m().t("lang.usage",
+                            "current", plugin.currentLocale(),
+                            "available", String.join(", ", plugin.availableLanguages())));
+                    return true;
+                }
+                String applied;
+                try {
+                    applied = plugin.applyLanguage(arg);
+                } catch (Exception e) {
+                    tell(sender, m().t("command.reload-failed", "error",
+                            e.getMessage() != null ? e.getMessage() : "unknown"));
+                    return true;
+                }
+                if (applied == null) {
+                    tell(sender, m().t("lang.unknown",
+                            "lang", arg,
+                            "available", String.join(", ", plugin.availableLanguages())));
+                } else {
+                    // Messages were swapped inside applyLanguage — this reply
+                    // is already in the newly selected language.
+                    tell(sender, m().t("lang.switched", "lang", applied));
+                }
+            }
             case TAG -> {
                 if (route.arg() == null) {
                     tell(sender, m().t("command.tag-usage"));
@@ -277,6 +303,11 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                 && hasPermission(sender, McGitPermissions.BACKUP)) {
             McGitCore c = plugin.core();
             return c == null ? List.of() : c.suggestPaths(args[1]);
+        }
+        // /mcgit lang <locale> — live scan of languages/*.yml.
+        if (args.length == 2 && args[0].equalsIgnoreCase("lang")
+                && hasPermission(sender, McGitPermissions.LANG)) {
+            return plugin.languageCompletions(args[1]);
         }
         // Hierarchical shared suggestions — identical for /mcgit and every
         // alias; permission-filtered per resolved subcommand (covers

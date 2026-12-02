@@ -15,6 +15,7 @@ import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
 import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.LanguageFiles;
 import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
@@ -40,7 +41,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.3.6",
+        version = "0.3.7",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -58,6 +59,7 @@ public final class McGitVelocityPlugin {
     private UpdateChecker updates;
     private ScheduledTask updateTask;
     private volatile Messages messages = Messages.empty();
+    private volatile String activeLocale = LanguageManager.DEFAULT_LOCALE;
     private McGitVelocityCommand command;
     private final java.util.List<String> registeredAliases = new java.util.ArrayList<>();
 
@@ -260,15 +262,60 @@ public final class McGitVelocityPlugin {
      * {@code mcgit.yml → language}. Safe to call on any thread.
      */
     void reloadMessages() {
-        LanguageManager lm = new LanguageManager(dataDirectory);
         String locale = core != null && core.config() != null
                 ? core.config().language : LanguageManager.DEFAULT_LOCALE;
+        reloadMessages(locale);
+    }
+
+    /** Loads {@code languages/<locale>.yml} immediately (used by /mcgit lang). */
+    void reloadMessages(String locale) {
+        LanguageManager lm = new LanguageManager(dataDirectory);
         try {
             lm.ensureDefaults(new VelocityLogger(logger));
         } catch (IOException e) {
             logger.warn("Could not create languages/ dir: {}", e.getMessage());
         }
+        activeLocale = locale;
         messages = lm.load(locale, new VelocityLogger(logger));
+    }
+
+    /** Locale currently loaded into {@link #messages}. */
+    String currentLocale() {
+        return activeLocale;
+    }
+
+    /** Locales with a loadable {@code languages/<code>.yml} file, live-scanned. */
+    java.util.List<String> availableLanguages() {
+        return LanguageFiles.available(
+                new LanguageManager(dataDirectory).dir());
+    }
+
+    /** Prefix-filtered language codes for tab-completion. */
+    java.util.List<String> languageCompletions(String prefix) {
+        String p = prefix == null ? "" : prefix.toLowerCase(java.util.Locale.ROOT);
+        return availableLanguages().stream()
+                .filter(l -> l.toLowerCase(java.util.Locale.ROOT).startsWith(p))
+                .toList();
+    }
+
+    /**
+     * {@code /mcgit lang <locale>}: persists the choice and swaps the message
+     * bundle immediately.
+     *
+     * @return the canonical locale applied, or {@code null} when no
+     *         {@code languages/*.yml} file matches {@code input}
+     */
+    String applyLanguage(String input) throws IOException {
+        String match = LanguageFiles.match(input, availableLanguages());
+        if (match == null) {
+            return null;
+        }
+        LanguageFiles.updateLanguage(
+                dataDirectory.resolve("mcgit.yml"),
+                dataDirectory.resolve("secrets.local.yml"),
+                match);
+        reloadMessages(match);
+        return match;
     }
 
     /** Creates the Discord notifier (discord.yml) for the current core. */

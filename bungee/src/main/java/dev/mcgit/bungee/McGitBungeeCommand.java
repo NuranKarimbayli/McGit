@@ -78,6 +78,32 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case LANG -> {
+                String arg = route.arg();
+                if (arg == null || arg.isBlank()) {
+                    msg(sender, m().t("lang.usage",
+                            "current", plugin.currentLocale(),
+                            "available", String.join(", ", plugin.availableLanguages())));
+                    return;
+                }
+                String applied;
+                try {
+                    applied = plugin.applyLanguage(arg);
+                } catch (Exception e) {
+                    msg(sender, m().t("command.reload-failed", "error",
+                            e.getMessage() != null ? e.getMessage() : "unknown"));
+                    return;
+                }
+                if (applied == null) {
+                    msg(sender, m().t("lang.unknown",
+                            "lang", arg,
+                            "available", String.join(", ", plugin.availableLanguages())));
+                } else {
+                    // Messages were swapped inside applyLanguage — this reply
+                    // is already in the newly selected language.
+                    msg(sender, m().t("lang.switched", "lang", applied));
+                }
+            }
             case TAG -> {
                 if (route.arg() == null) {
                     msg(sender, m().t("command.tag-usage"));
@@ -167,6 +193,11 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
                 && hasPermission(sender, McGitPermissions.BACKUP)) {
             McGitCore c = plugin.core();
             return c == null ? java.util.List.of() : c.suggestPaths(args[1]);
+        }
+        // /mcgit lang <locale> — live scan of languages/*.yml.
+        if (args.length == 2 && args[0].equalsIgnoreCase("lang")
+                && hasPermission(sender, McGitPermissions.LANG)) {
+            return plugin.languageCompletions(args[1]);
         }
         return CommandRouter.suggest(args).stream()
                 .filter(sub -> {

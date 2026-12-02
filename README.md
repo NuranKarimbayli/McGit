@@ -111,6 +111,7 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of uncommitted changes |
 | `/mcgit doctor` | `mcgit.doctor` | Repo health: `.git` size, >50 MB files, unpushed commits |
 | `/mcgit dashboard` | `mcgit.dashboard` | Tip-commit status of every configured network node |
+| `/mcgit lang [locale]` | `mcgit.lang` | Switch UI language live — updates `mcgit.yml` and applies instantly |
 | `/mcgit tree tag <name>` | `mcgit.tag` | Create a named restore point at HEAD |
 | `/mcgit tree restore <ref>` | `mcgit.restore` | Extract a tag/commit/branch into `backups/restore-<ts>/` |
 | `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, `bossbar.yml`, `discord.yml`, languages, aliases and reschedule |
@@ -244,6 +245,7 @@ your permissions plugin on proxies):
 | `mcgit.diff` | `/mcgit diff` |
 | `mcgit.doctor` | `/mcgit doctor` |
 | `mcgit.dashboard` | `/mcgit dashboard` |
+| `mcgit.lang` | `/mcgit lang` |
 | `mcgit.tag` | `/mcgit tree tag` |
 | `mcgit.restore` | `/mcgit tree restore` |
 | `mcgit.reload` | `/mcgit reload` |
@@ -433,7 +435,14 @@ plugin creates
 `languages/` inside its data folder and extracts the bundled files there —
 existing files are **never overwritten**, so your edits survive updates.
 
-Select a language in `mcgit.yml` (applies on `/mcgit reload`):
+Or switch at runtime without editing the file: `/mcgit lang tr_tr` validates
+the locale against `languages/*.yml`, writes `language:` back into
+`mcgit.yml` (or `secrets.local.yml` when that file owns the key), and swaps
+the message bundle immediately — `/mcgit lang` with no argument lists the
+current language and everything available, and tab-completion suggests
+locales live, including custom files dropped in at runtime.
+
+You can also set it statically in `mcgit.yml` (applies on `/mcgit reload`):
 
 ```yaml
 language: "en_us"   # or "ru_ru", "tr_tr", "es_es", or any custom <locale>.yml you add

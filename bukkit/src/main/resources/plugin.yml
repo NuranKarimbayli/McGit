@@ -36,6 +36,9 @@ permissions:
   mcgit.reload:
     description: Allows /mcgit reload
     default: op
+  mcgit.lang:
+    description: Allows /mcgit lang language switching
+    default: op
   mcgit.update.notify:
     description: Receive McGit update notifications in chat
     default: op

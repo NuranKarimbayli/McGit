@@ -22,8 +22,9 @@
 # =============================================================================
 
 # UI language — a file name inside languages/ without the .yml extension.
-# Bundled: en_us, ru_ru, tr_tr. Add your own <locale>.yml there and set it
-# here, then /mcgit reload. Missing keys fall back to en_us.
+# Bundled: en_us, ru_ru, tr_tr, es_es. Add your own <locale>.yml there and
+# set it here, then /mcgit reload — or switch live with /mcgit lang <locale>.
+# Missing keys fall back to en_us.
 language: "en_us"
 
 repo:

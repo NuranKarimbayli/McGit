@@ -34,6 +34,13 @@ public final class LanguageManager {
     private static final List<String> BUNDLED =
             List.of("en_us.yml", "ru_ru.yml", "tr_tr.yml", "es_es.yml");
 
+    /** Locale codes of the bundled language files (without {@code .yml}). */
+    public static List<String> bundledLocales() {
+        return BUNDLED.stream()
+                .map(n -> n.substring(0, n.length() - ".yml".length()))
+                .toList();
+    }
+
     private final Path languagesDir;
 
     public LanguageManager(Path pluginDataDir) {

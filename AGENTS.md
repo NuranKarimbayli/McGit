@@ -251,3 +251,17 @@ response with ready-to-paste SpigotMC texts:
 - Debounced tick callbacks capture the `DebouncedBackup` instance and
   guard `debouncer == d` — a `/mcgit reload` mid-flight must not tick/fire
   on the swapped core (all three adapters).
+
+## M12 additions (v0.3.7)
+
+- `/mcgit lang <locale>` (node `mcgit.lang`): `LanguageFiles` (core) lists
+  `languages/*.yml` live, matches input case/`-`↔`_`-insensitively, and
+  rewrites the top-level `language:` key line-wise (comments preserved).
+  secrets.local.yml is updated INSTEAD of mcgit.yml when it already defines
+  `language` — it wins the config merge, so editing mcgit.yml there would
+  silently do nothing.
+- Adapters track `activeLocale` separately from `core.config().language`
+  (stale until reload) — `reloadMessages(String)` overload applies a locale
+  immediately; each adapter exposes `availableLanguages()`/`applyLanguage()`.
+- Depth-2 tab-completion branches in all three adapters: `backup` →
+  suggestPaths, `lang` → languageCompletions — both permission-gated.

@@ -82,6 +82,32 @@ final class McGitVelocityCommand implements SimpleCommand {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> tell(source,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case LANG -> {
+                String arg = route.arg();
+                if (arg == null || arg.isBlank()) {
+                    tell(source, m().t("lang.usage",
+                            "current", plugin.currentLocale(),
+                            "available", String.join(", ", plugin.availableLanguages())));
+                    return;
+                }
+                String applied;
+                try {
+                    applied = plugin.applyLanguage(arg);
+                } catch (Exception e) {
+                    tell(source, m().t("command.reload-failed", "error",
+                            e.getMessage() != null ? e.getMessage() : "unknown"));
+                    return;
+                }
+                if (applied == null) {
+                    tell(source, m().t("lang.unknown",
+                            "lang", arg,
+                            "available", String.join(", ", plugin.availableLanguages())));
+                } else {
+                    // Messages were swapped inside applyLanguage — this reply
+                    // is already in the newly selected language.
+                    tell(source, m().t("lang.switched", "lang", applied));
+                }
+            }
             case TAG -> {
                 if (route.arg() == null) {
                     tell(source, m().t("command.tag-usage"));
@@ -169,6 +195,11 @@ final class McGitVelocityCommand implements SimpleCommand {
                 && hasPermission(invocation.source(), McGitPermissions.BACKUP)) {
             McGitCore c = plugin.core();
             return c == null ? List.of() : c.suggestPaths(args[1]);
+        }
+        // /mcgit lang <locale> — live scan of languages/*.yml.
+        if (args.length == 2 && args[0].equalsIgnoreCase("lang")
+                && hasPermission(invocation.source(), McGitPermissions.LANG)) {
+            return plugin.languageCompletions(args[1]);
         }
         return CommandRouter.suggest(args).stream()
                 .filter(sub -> {

@@ -22,6 +22,8 @@ language: "tr_tr"
 
 Then `/mcgit reload` (or restart). Locale names are normalized (`-` → `_`), so `en-US`, `en_us`, and `EN_us` all work.
 
+**Runtime switching:** `/mcgit lang <locale>` (permission `mcgit.lang`) does the same thing without a reload — it validates the code against `languages/*.yml`, writes `language:` back into `mcgit.yml` (or `secrets.local.yml` when that file owns the key), and swaps the message bundle immediately. Bare `/mcgit lang` shows the active language and everything available; tab-completion suggests locales live, including custom files added without a restart.
+
 ## Fallback rules
 
 * Missing **keys** in your locale fall back to `en_us` automatically.

@@ -140,6 +140,8 @@ class CommandRouterTest {
     void topLevelSuggestions() {
         assertEquals(CommandHelp.TOP_LEVEL, CommandRouter.suggest(new String[]{}));
         assertEquals(List.of("commit"), CommandRouter.suggest(new String[]{"c"}));
+        assertEquals(List.of("last", "lang"), CommandRouter.suggest(new String[]{"la"}));
+        assertEquals(List.of("lang"), CommandRouter.suggest(new String[]{"lan"}));
         assertEquals(List.of("diff", "doctor", "dashboard"),
                 CommandRouter.suggest(new String[]{"d"}));
     }
@@ -167,10 +169,24 @@ class CommandRouterTest {
     }
 
     @Test
+    void langRoutesWithOptionalLocale() {
+        CommandRouter.Route r = parse("lang", "tr_tr");
+        assertEquals(CommandRouter.Action.LANG, r.action());
+        assertEquals("lang", r.sub());
+        assertEquals("tr_tr", r.arg());
+        // No-arg form shows current + available languages.
+        assertNull(parse("lang").arg());
+        assertEquals(CommandRouter.Action.LANG, parse("lang").action());
+    }
+
+    @Test
     void permissionMappingCoversNewSubcommands() {
         assertEquals(McGitPermissions.BACKUP, McGitPermissions.requiredNode("commit"));
         assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));
         assertEquals(McGitPermissions.RESTORE, McGitPermissions.requiredNode("restore"));
+        assertEquals(McGitPermissions.DASHBOARD, McGitPermissions.requiredNode("dashboard"));
+        assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("lang"));
+        assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("LANG".toLowerCase()));
         assertNull(McGitPermissions.requiredNode("tree"));
         assertNull(McGitPermissions.requiredNode("help"));
     }
