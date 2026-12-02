@@ -204,6 +204,12 @@ response with ready-to-paste SpigotMC texts:
   localized string sent to getLogger()/logger, never for player messages.
 - SpigotMC rule: update messages must NOT use [code]...[/code] BBCode —
   it renders poorly there; use [B]/[I]/[ICODE] or plain text instead.
+- SpigotMC WAF rule: Cloudflare blocks posts containing code-like syntax.
+  Update Title/Message must be plain English prose — NEVER include angle
+  brackets (no <version>, <path>, placeholders like <tag>), URLs, shell
+  commands, config snippets, or dense symbol runs. Use only [B], [I],
+  [LIST], [*], [ICODE] for short single tokens (e.g. [ICODE]repo.url[/ICODE]).
+  Keep it short; one idea per bullet.
 
 ## M10 additions (v0.3.0)
 
