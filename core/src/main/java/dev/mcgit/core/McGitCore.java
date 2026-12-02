@@ -223,6 +223,15 @@ public final class McGitCore implements Closeable {
                     .map(p -> p.replaceAll("/+$", ""))
                     .toList();
         }
+        // Pre-flight config check BEFORE the busy flag, world save, and any
+        // BackupPhase emission — a missing/invalid repo.url must fail cleanly
+        // without starting a misleading progress UI (BossBar) or saving worlds
+        // for a backup that can never run.
+        String configError = backupConfigError();
+        if (configError != null) {
+            return CompletableFuture.completedFuture(
+                    BackupResult.of(BackupResult.Status.FAILED, configError));
+        }
         if (!busy.compareAndSet(false, true)) {
             return CompletableFuture.completedFuture(BackupResult.of(BackupResult.Status.ALREADY_RUNNING));
         }
@@ -708,18 +717,12 @@ public final class McGitCore implements Closeable {
     private BackupResult doBackup() {
         McGitConfig cfg = config;
         try {
-            if (!cfg.hasRepoUrl()) {
-                return BackupResult.of(BackupResult.Status.FAILED,
-                        "repo.url is not configured in " + configFile);
+            // Normally unreachable — backupNow() pre-validates — but kept as
+            // a safety net if doBackup is ever invoked another way.
+            String configError = backupConfigError();
+            if (configError != null) {
+                return BackupResult.of(BackupResult.Status.FAILED, configError);
             }
-            String scheme = repoScheme(cfg.repoUrl);
-            if (scheme == null) {
-                String url = cfg.repoUrl.trim().replaceAll("\\s+", " ");
-                return BackupResult.of(BackupResult.Status.FAILED,
-                        "unsupported repo.url scheme — expected http(s)://, git://, ssh:// or file://: "
-                                + (url.length() > 120 ? url.substring(0, 120) + "…" : url));
-            }
-
             GitService git = gitService();
             git.open(true, cfg.branch);
             git.ensureBranch(cfg.branch);
@@ -827,6 +830,25 @@ public final class McGitCore implements Closeable {
             }
         } catch (IOException e) {
             logger.warn("Could not read token file " + tokenFile + ": " + e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * Pre-flight validation of {@code repo.url}: returns a human-readable
+     * failure detail, or {@code null} when the config can run a backup.
+     * Called by {@link #backupNow} before any phase/world-save work so a
+     * misconfigured repo fails instantly instead of showing progress UI.
+     */
+    private String backupConfigError() {
+        McGitConfig cfg = config;
+        if (cfg == null || !cfg.hasRepoUrl()) {
+            return "repo.url is not configured in " + configFile;
+        }
+        if (repoScheme(cfg.repoUrl) == null) {
+            String url = cfg.repoUrl.trim().replaceAll("\\s+", " ");
+            return "unsupported repo.url scheme — expected http(s)://, git://, ssh:// or file://: "
+                    + (url.length() > 120 ? url.substring(0, 120) + "…" : url);
         }
         return null;
     }

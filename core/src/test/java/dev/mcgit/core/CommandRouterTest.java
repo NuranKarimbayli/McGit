@@ -155,6 +155,18 @@ class CommandRouterTest {
     }
 
     @Test
+    void treeSuggestionsAreCaseInsensitive() {
+        // "TREE"/"TrEe" head and mixed-case partials must still complete —
+        // aliases (/git, /mg) share this exact path on every adapter.
+        assertEquals(CommandHelp.TREE_SUBCOMMANDS,
+                CommandRouter.suggest(new String[]{"TREE", ""}));
+        assertEquals(List.of("tag"),
+                CommandRouter.suggest(new String[]{"tree", "T"}));
+        assertEquals(List.of("tree"),
+                CommandRouter.suggest(new String[]{"Tr"}));
+    }
+
+    @Test
     void permissionMappingCoversNewSubcommands() {
         assertEquals(McGitPermissions.BACKUP, McGitPermissions.requiredNode("commit"));
         assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));

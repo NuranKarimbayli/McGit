@@ -272,22 +272,20 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     @Override
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                                 @NotNull String label, @NotNull String[] args) {
-        if (args.length <= 1) {
-            // Hierarchical shared suggestions — identical for /mcgit and
-            // every alias; permission-filtered per resolved subcommand.
-            return CommandRouter.suggest(args).stream()
-                    .filter(sub -> {
-                        String node = McGitPermissions.requiredNode(sub);
-                        return node == null || hasPermission(sender, node);
-                    })
-                    .toList();
-        }
         // /mcgit backup <path> — filesystem completion under the server root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(sender, McGitPermissions.BACKUP)) {
             McGitCore c = plugin.core();
             return c == null ? List.of() : c.suggestPaths(args[1]);
         }
-        return List.of();
+        // Hierarchical shared suggestions — identical for /mcgit and every
+        // alias; permission-filtered per resolved subcommand (covers
+        // "tree" children like tag/restore at args.length == 2).
+        return CommandRouter.suggest(args).stream()
+                .filter(sub -> {
+                    String node = McGitPermissions.requiredNode(sub);
+                    return node == null || hasPermission(sender, node);
+                })
+                .toList();
     }
 }

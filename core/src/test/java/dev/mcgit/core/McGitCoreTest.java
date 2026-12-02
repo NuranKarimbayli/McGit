@@ -270,6 +270,80 @@ class McGitCoreTest {
         core.close();
     }
 
+    // ---- pre-flight config validation (missing/invalid repo.url) ----
+
+    private Path writeConfigNoRepoUrl() throws Exception {
+        Path cfg = serverRoot.resolve("plugins/McGit/mcgit.yml");
+        Files.createDirectories(cfg.getParent());
+        Files.writeString(cfg, """
+                repo:
+                  branch: "servers/default"
+                git:
+                  auto-push: false
+                """);
+        return cfg;
+    }
+
+    /**
+     * Missing repo.url must fail BEFORE the world-save phase and before any
+     * BackupPhase emission — otherwise the BossBar shows a fake "saving
+     * worlds" countdown that instantly flips to Failed.
+     */
+    @Test
+    void missingRepoUrlFailsBeforeWorldSaveAndPhases() throws Exception {
+        McGitCore core = startedCore(writeConfigNoRepoUrl());
+        seedChange();
+
+        java.util.concurrent.atomic.AtomicBoolean saverRan =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        core.setWorldSaver(() -> saverRan.set(true));
+
+        List<BackupPhase> phases = java.util.Collections.synchronizedList(
+                new java.util.ArrayList<>());
+        List<BackupResult> results = java.util.Collections.synchronizedList(
+                new java.util.ArrayList<>());
+        core.setBackupListener(new BackupListener() {
+            public void onPhase(BackupPhase phase) { phases.add(phase); }
+            public void onResult(BackupResult result) { results.add(result); }
+        });
+
+        BackupResult r = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.FAILED, r.status());
+        assertTrue(r.detail() != null && r.detail().contains("repo.url"),
+                "detail must name the missing key: " + r.detail());
+        assertFalse(saverRan.get(), "world saver must not run for a config that cannot back up");
+        assertTrue(phases.isEmpty(), "no progress phases may be emitted: " + phases);
+        assertFalse(Files.isDirectory(serverRoot.resolve(".git")),
+                "no repo may be initialized for a config that cannot back up");
+        core.close();
+    }
+
+    @Test
+    void unsupportedRepoUrlSchemeFailsFast() throws Exception {
+        Path cfg = serverRoot.resolve("plugins/McGit/mcgit.yml");
+        Files.createDirectories(cfg.getParent());
+        Files.writeString(cfg, """
+                repo:
+                  url: "notaurl"
+                git:
+                  auto-push: false
+                """);
+        McGitCore core = startedCore(cfg);
+        seedChange();
+
+        java.util.concurrent.atomic.AtomicBoolean saverRan =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        core.setWorldSaver(() -> saverRan.set(true));
+
+        BackupResult r = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.FAILED, r.status());
+        assertTrue(r.detail() != null && r.detail().contains("scheme"),
+                "detail must name the scheme problem: " + r.detail());
+        assertFalse(saverRan.get());
+        assertFalse(Files.isDirectory(serverRoot.resolve(".git")));
+        core.close();
+    }
+
     // ---- /mcgit doctor ----
 
     @Test
