@@ -15,8 +15,8 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 | `/mcgit tag <name>` | `mcgit.tag` | Create a lightweight recovery-point tag on HEAD. |
 | `/mcgit tree tag <name>` / `/mcgit tree restore <ref>` | `mcgit.tag` / `mcgit.restore` | Grouped form of tag/restore. Bare `/mcgit tree` shows group help. |
 | `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit into `backups/restore-<timestamp>/` — never overwrites live files. |
-| `/mcgit doctor` | `mcgit.doctor` | Repository health audit (see [Repository doctor](/guides/doctor.md)). |
-| `/mcgit dashboard` | `mcgit.dashboard` | Multi-server status (see [Multi-server dashboard](/guides/dashboard.md)). |
+| `/mcgit doctor` | `mcgit.doctor` | Repository health audit (see [Repository doctor](doctor.md)). |
+| `/mcgit dashboard` | `mcgit.dashboard` | Multi-server status (see [Multi-server dashboard](dashboard.md)). |
 | `/mcgit reload` | `mcgit.reload` | Reload `mcgit.yml`, language, BossBar and Discord config. |
 | `/mcgit help` | `mcgit.use` | Localized help text. |
 

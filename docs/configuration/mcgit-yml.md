@@ -2,7 +2,7 @@
 
 `mcgit.yml` is the main configuration file, created on first run in the plugin data folder. `config.template.yml` (extracted alongside it, never overwritten) contains the same options fully commented as a reference.
 
-For secrets and per-machine overrides see [Secrets & local overrides](/configuration/secrets.md).
+For secrets and per-machine overrides see [Secrets & local overrides](secrets.md).
 
 ## Top level
 
@@ -83,7 +83,7 @@ dashboard:
     # or plain strings: nodes: ["servers/lobby", "servers/survival"]
 ```
 
-See [Multi-server dashboard](/guides/dashboard.md).
+See [Multi-server dashboard](../guides/dashboard.md).
 
 ## update-check
 

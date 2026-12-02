@@ -47,5 +47,5 @@ Fires unconditionally every N minutes — `NOTHING_TO_COMMIT` results are skippe
 
 ## Related
 
-* [Path-scoped backup](/guides/scoped-backup.md) — combine with manual scoped commits.
-* [mcgit.yml reference](/configuration/mcgit-yml.md) — all `git.*` keys.
+* [Path-scoped backup](scoped-backup.md) — combine with manual scoped commits.
+* [mcgit.yml reference](../configuration/mcgit-yml.md) — all `git.*` keys.

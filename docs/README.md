@@ -31,6 +31,6 @@ McGit manages a real `.git` repository inside your server directory. Everything 
 
 ## Next steps
 
-* [Installation](/getting-started/installation.md) — pick your platform and drop in the jar.
-* [Commands & aliases](/guides/commands.md) — the full `/mcgit` command reference.
-* [mcgit.yml reference](/configuration/mcgit-yml.md) — every configuration option.
+* [Installation](getting-started/installation.md) — pick your platform and drop in the jar.
+* [Commands & aliases](guides/commands.md) — the full `/mcgit` command reference.
+* [mcgit.yml reference](configuration/mcgit-yml.md) — every configuration option.

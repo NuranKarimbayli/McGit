@@ -21,7 +21,7 @@ McGit ships as a shaded plugin jar per platform. Download the jar matching your 
 
 1. Start the server once — McGit creates `plugins/McGit/` (or the proxy equivalent) with `mcgit.yml`, `config.template.yml`, `bossbar.yml` (Bukkit), `discord.yml`, and `languages/`.
 2. Edit `mcgit.yml`: set `repo.url` and `repo.branch`.
-3. Provide a Git token (see [Secrets & local overrides](/configuration/secrets.md)).
+3. Provide a Git token (see [Secrets & local overrides](../configuration/secrets.md)).
 4. Restart or run `/mcgit reload`, then `/mcgit backup` for the first snapshot.
 
 ## Building from source
