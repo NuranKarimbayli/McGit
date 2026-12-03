@@ -105,7 +105,7 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 |---|---|---|
 | `/mcgit backup [path]` | `mcgit.backup` | Save worlds → commit → push; optional path scopes the commit |
 | `/mcgit commit [-m "msg"]` | `mcgit.backup` | Backup with a custom commit message |
-| `/mcgit status` | `mcgit.status` | Branch, HEAD, worktree state, remote |
+| `/mcgit status` | `mcgit.status` | Branch, HEAD, worktree, remote, unpushed commits, last push, repo size |
 | `/mcgit log [n]` | `mcgit.status` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.status` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of uncommitted changes |

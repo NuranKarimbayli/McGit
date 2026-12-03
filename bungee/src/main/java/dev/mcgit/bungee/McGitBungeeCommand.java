@@ -11,6 +11,7 @@ import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
 import dev.mcgit.core.RepoInfo;
+import dev.mcgit.core.StatusFormatter;
 import net.md_5.bungee.api.CommandSender;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.plugin.Command;
@@ -250,21 +251,7 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
     }
 
     private static String describe(RepoInfo info, Messages m) {
-        if (!info.gitInitialized()) {
-            return m.t("status.no-repo");
-        }
-        StringBuilder sb = new StringBuilder(m.t("status.branch",
-                "branch", info.branch() == null ? "(none)" : info.branch()));
-        if (info.headCommitId() != null) {
-            sb.append('\n').append(m.t("status.head",
-                    "commit", info.headCommitId().substring(0, Math.min(7, info.headCommitId().length())),
-                    "message", info.headCommitMessage()));
-        }
-        sb.append('\n').append(m.t("status.worktree", "state",
-                info.hasUncommittedChanges() ? m.t("status.worktree-dirty") : m.t("status.worktree-clean")));
-        sb.append('\n').append(m.t("status.remote", "state",
-                info.remoteConfigured() ? m.t("status.remote-yes") : m.t("status.remote-no")));
-        return sb.toString();
+        return StatusFormatter.lines(info, m);
     }
 
     private static String describeLog(java.util.List<CommitInfo> commits, Messages m) {

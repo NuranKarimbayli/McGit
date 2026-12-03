@@ -13,6 +13,7 @@ import org.eclipse.jgit.lib.PersonIdent;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.RefUpdate;
+import org.eclipse.jgit.lib.ReflogEntry;
 import org.eclipse.jgit.lib.StoredConfig;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevObject;
@@ -568,6 +569,7 @@ public final class GitService implements Closeable {
             }
             long ms = (System.nanoTime() - start) / 1_000_000;
             log.info("Pushed HEAD to " + remoteUrl + " [" + branch + "] (" + ms + "ms)");
+            lastPushAt = System.currentTimeMillis();
             return PushResult.success();
         } catch (GitAPIException e) {
             // Authentication and network failures surface here (often wrapped
@@ -1072,7 +1074,22 @@ public final class GitService implements Closeable {
                 || (scrubber != null && scrubber.isActive()
                         && onlySecretDiffs(st, repo, scrubber));
 
-        return new RepoInfo(true, branch, headId, headMsg, remoteConfigured, !clean);
+        Integer unpushed = null;
+        Long lastPush = null;
+        if (remoteConfigured && branch != null) {
+            try {
+                unpushed = unpushedCount(branch);
+            } catch (Exception ignored) {
+                // status must never fail because of the extra audit fields
+            }
+            try {
+                lastPush = lastPushTime(branch);
+            } catch (Exception ignored) {
+            }
+        }
+
+        return new RepoInfo(true, branch, headId, headMsg, remoteConfigured, !clean,
+                unpushed, lastPush, gitDirSize());
     }
 
     /**
@@ -1226,6 +1243,46 @@ public final class GitService implements Closeable {
             }
             return count;
         }
+    }
+
+    /** Epoch millis of the last successful {@link #push} this session, or -1. */
+    private volatile long lastPushAt = -1;
+
+    /**
+     * Best-effort timestamp (epoch millis) of the last push affecting
+     * {@code refs/remotes/origin/<branch>}: the in-memory record of a
+     * successful push this session first, then the newest reflog entry for
+     * the tracking ref, then the tracking ref / reflog file mtimes.
+     * Returns {@code null} when nothing is known (never pushed or pushed
+     * before reflogs/files existed).
+     */
+    public Long lastPushTime(String branch) throws Exception {
+        if (lastPushAt >= 0) {
+            return lastPushAt;
+        }
+        Repository repo = git.getRepository();
+        String refName = "refs/remotes/origin/" + branch;
+        try {
+            List<ReflogEntry> entries =
+                    repo.getReflogReader(refName).getReverseEntries();
+            if (!entries.isEmpty()) {
+                return entries.get(0).getWho().getWhenAsInstant().toEpochMilli();
+            }
+        } catch (Exception ignored) {
+            // reflog disabled or ref never updated — fall through to mtimes
+        }
+        Path gitDir = repo.getDirectory().toPath();
+        long best = -1;
+        for (String rel : new String[] {"logs/" + refName, refName}) {
+            try {
+                Path p = gitDir.resolve(rel);
+                if (Files.isRegularFile(p)) {
+                    best = Math.max(best, Files.getLastModifiedTime(p).toMillis());
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return best >= 0 ? best : null;
     }
 
     /** Whether {@code remote.origin.url} is configured in the repo. */

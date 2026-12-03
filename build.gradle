@@ -8,7 +8,7 @@ allprojects {
     // Single source of truth for release versioning: shaded jar names
     // (McGit-<Module>-<version>.jar) and plugin descriptors via
     // processResources filtering all derive from this.
-    version = '0.3.7'
+    version = '0.3.8'
 }
 
 subprojects {

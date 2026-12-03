@@ -8,7 +8,7 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 | ------- | ---------- | ----------- |
 | `/mcgit backup [path]` | `mcgit.backup` | Commit pending changes now. With a path, commits only that file/directory. |
 | `/mcgit commit [-m] "message"` | `mcgit.backup` | Backup with a custom commit message (`-m "..."`, unquoted words, or a plain quoted string). Without `-m`, uses `git.commit-message`. |
-| `/mcgit status` | `mcgit.status` | Show branch, pending changes, last commit, push state. |
+| `/mcgit status` | `mcgit.status` | Show branch, HEAD, worktree state, remote, unpushed commits, last push time, and `.git` size. |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of pending changes — added/removed line counts per file, secrets masked. Touches nothing. |
 | `/mcgit log [n]` | `mcgit.status` | Show the last `n` commits (default 10). |
 | `/mcgit last` | `mcgit.status` | Show the most recent commit details. |
@@ -62,3 +62,24 @@ Completion is hierarchical — it only suggests valid next tokens at each depth:
 | `mcgit.update.notify` | Update-available notifications |
 
 On Bukkit these are declared in `plugin.yml` (`default: op`); on Velocity/BungeeCord the adapter checks `hasPermission` per node.
+
+## `/mcgit status` output
+
+`status` runs its git inspection on McGit's background thread, so it never causes tick lag. A typical reply:
+
+```
+Branch: servers/prod
+HEAD: abc1234 baseline
+Worktree: clean
+Remote: configured
+Unpushed commits: 2
+Last push: 5m ago (2026-12-03 08:50)
+Repository (.git) size: 12.4 MB
+```
+
+Notes:
+
+* **Unpushed commits** counts local commits not reachable from `origin/<branch>`. When no upstream tracking ref exists yet it shows `no upstream` instead of `0`.
+* **Last push** combines the in-memory record of pushes this session with the upstream ref's reflog/file timestamps, rendered as a relative age plus absolute local time. Shows `never` when nothing is known.
+* **Repository size** is the total size of the `.git` directory.
+* Detached HEAD shows `(none)` for the branch; an uninitialized repo shows a single "no repository yet" line.

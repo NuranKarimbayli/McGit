@@ -265,3 +265,17 @@ response with ready-to-paste SpigotMC texts:
   immediately; each adapter exposes `availableLanguages()`/`applyLanguage()`.
 - Depth-2 tab-completion branches in all three adapters: `backup` →
   suggestPaths, `lang` → languageCompletions — both permission-gated.
+
+## M13 additions (v0.3.8)
+
+- `/mcgit status` is rendered by core `StatusFormatter.lines(RepoInfo,
+  Messages)` — all three adapters delegate; never re-implement per-platform.
+  `RepoInfo` gained `unpushedCommits` (null = no upstream ref),
+  `lastPushMillis` (null = never/unknown), `gitDirBytes`.
+- `GitService.lastPushTime(branch)`: in-memory `lastPushAt` (set inside
+  `push()` on success) → reflog of `refs/remotes/origin/<branch>` →
+  loose-ref/reflog file mtimes. JGit 7.x: `repo.getReflogReader(refName)`
+  takes the ref name; `getReverseEntries()` is no-arg.
+- `status()` fills the extra fields guarded (try/catch per field) — status
+  must never fail because of the audit extras; all git I/O stays on the
+  `mcgit-git` thread via `McGitCore.status()`.

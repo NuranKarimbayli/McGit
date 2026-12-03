@@ -705,6 +705,79 @@ class GitServiceTest {
         git.close();
     }
 
+    // ---- enriched /mcgit status ----
+
+    @Test
+    void statusReportsUpstreamFieldsAndRepoSize() throws Exception {
+        GitService git = repoWithCommit();
+
+        RepoInfo info = git.status();
+        assertTrue(info.gitInitialized());
+        assertEquals("servers/test", info.branch());
+        assertFalse(info.hasUncommittedChanges());
+        assertFalse(info.remoteConfigured());
+        // No remote → upstream fields stay unknown, never guessed.
+        assertNull(info.unpushedCommits());
+        assertNull(info.lastPushMillis());
+        assertNotNull(info.gitDirBytes());
+        assertTrue(info.gitDirBytes() > 0);
+        // Never pushed / no tracking ref → null, not an exception.
+        assertNull(git.lastPushTime("servers/test"));
+
+        // Fake a configured remote + upstream tracking ref at HEAD.
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            org.eclipse.jgit.lib.StoredConfig cfg = repo.getConfig();
+            cfg.setString("remote", "origin", "url", "https://example.invalid/r.git");
+            cfg.save();
+            org.eclipse.jgit.lib.RefUpdate u =
+                    repo.updateRef("refs/remotes/origin/servers/test");
+            u.setNewObjectId(repo.resolve("HEAD"));
+            u.update();
+        }
+
+        info = git.status();
+        assertTrue(info.remoteConfigured());
+        assertEquals(0, info.unpushedCommits());
+
+        // One more local commit → exactly one unpushed.
+        Files.writeString(workDir.resolve("extra.txt"), "x\n");
+        git.commitAll("second", "A", "a@a", null);
+        info = git.status();
+        assertEquals(1, info.unpushedCommits());
+        git.close();
+    }
+
+    @Test
+    void statusReportsLastPushAfterSuccessfulPush() throws Exception {
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+        Git bare = Git.init().setBare(true).setDirectory(bareDir.toFile()).call();
+        bare.close();
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        git.commitAll("push me", "A", "a@a",
+                new SecretsScrubber(McGitConfig.defaults()));
+
+        String remoteUrl = bareDir.toUri().toString();
+        assertTrue(git.push(remoteUrl, "servers/test", "u", "t").ok());
+
+        Long pushed = git.lastPushTime("servers/test");
+        assertNotNull(pushed);
+        assertTrue(pushed <= System.currentTimeMillis()
+                && pushed > System.currentTimeMillis() - 120_000);
+
+        RepoInfo info = git.status();
+        assertTrue(info.remoteConfigured());
+        // JGit push creates the tracking ref itself → nothing unpushed.
+        assertEquals(0, info.unpushedCommits());
+        assertEquals(pushed, info.lastPushMillis());
+        assertTrue(info.gitDirBytes() > 0);
+        git.close();
+    }
+
     // ---- /mcgit dashboard branch tips ----
 
     @Test
