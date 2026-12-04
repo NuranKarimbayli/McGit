@@ -4,6 +4,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
@@ -49,6 +50,14 @@ public final class McGitCore implements Closeable {
     private volatile GitService gitService;
     private volatile WorldSaver worldSaver;
     private volatile ExecutorService executor;
+    /**
+     * In-flight futures submitted via {@link #submitGit}. Tracked so
+     * {@link #close()} can complete exceptionally any task that
+     * {@code shutdownNow()} drained without running — otherwise callers
+     * (command replies) would wait on a future that never completes.
+     */
+    private final java.util.Set<CompletableFuture<?>> pendingGit =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile BackupResult lastResult;
     private final java.util.List<BackupListener> backupListeners =
             new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -236,6 +245,7 @@ public final class McGitCore implements Closeable {
         }
         List<String> scoped = null;
         if (paths != null && !paths.isEmpty()) {
+            paths = expandSpacedPaths(paths);
             String error = validateBackupPaths(paths);
             if (error != null) {
                 return CompletableFuture.completedFuture(
@@ -288,8 +298,7 @@ public final class McGitCore implements Closeable {
         }
         CompletableFuture<BackupResult> future;
         try {
-            future = CompletableFuture
-                    .supplyAsync(this::doBackup, executor)
+            future = submitGit(this::doBackup)
                     .handle((result, error) -> {
                         BackupResult base = error != null
                                 ? BackupResult.of(BackupResult.Status.FAILED, String.valueOf(error))
@@ -388,13 +397,40 @@ public final class McGitCore implements Closeable {
         }
     }
 
+    /**
+     * Like {@code CompletableFuture.supplyAsync(task, executor)} but tracks
+     * the returned future in {@link #pendingGit} so {@link #close()} can
+     * complete it exceptionally when {@code shutdownNow()} drains the queue
+     * without running it. Re-throws {@code RejectedExecutionException} so
+     * callers' existing fallback handling keeps working.
+     */
+    private <T> CompletableFuture<T> submitGit(java.util.function.Supplier<T> task) {
+        CompletableFuture<T> f = new CompletableFuture<>();
+        pendingGit.add(f);
+        try {
+            executor.execute(() -> {
+                try {
+                    f.complete(task.get());
+                } catch (Throwable t) {
+                    f.completeExceptionally(t);
+                } finally {
+                    pendingGit.remove(f);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            pendingGit.remove(f);
+            throw e;
+        }
+        return f;
+    }
+
     /** Async repository status for commands; safe to call from any thread. */
     public CompletableFuture<RepoInfo> status() {
         if (!started || executor == null || executor.isShutdown()) {
             return CompletableFuture.completedFuture(RepoInfo.empty());
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return RepoInfo.empty();
@@ -406,7 +442,7 @@ public final class McGitCore implements Closeable {
                     logger.warn("Status check failed: " + e.getMessage());
                     return RepoInfo.empty();
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(RepoInfo.empty());
         }
@@ -418,7 +454,7 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(IgnoreReport.empty());
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return IgnoreReport.empty();
@@ -430,7 +466,7 @@ public final class McGitCore implements Closeable {
                     logger.warn("Ignores scan failed: " + e.getMessage());
                     return IgnoreReport.empty();
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(IgnoreReport.empty());
         }
@@ -442,7 +478,7 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return java.util.List.<CommitInfo>of();
@@ -454,7 +490,7 @@ public final class McGitCore implements Closeable {
                     logger.warn("Log query failed: " + e.getMessage());
                     return java.util.List.<CommitInfo>of();
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
@@ -470,7 +506,7 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(DoctorReport.noRepo());
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return DoctorReport.noRepo();
@@ -487,7 +523,7 @@ public final class McGitCore implements Closeable {
                     logger.warn("Doctor audit failed: " + e.getMessage());
                     return DoctorReport.noRepo();
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(DoctorReport.noRepo());
         }
@@ -504,7 +540,7 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return java.util.List.<DashboardNode>of();
@@ -558,7 +594,7 @@ public final class McGitCore implements Closeable {
                     logger.warn("Dashboard query failed: " + e.getMessage());
                     return java.util.List.<DashboardNode>of();
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
@@ -584,7 +620,7 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(null);
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return null;
@@ -596,7 +632,7 @@ public final class McGitCore implements Closeable {
                     logger.debug("Change signature check failed: " + e.getMessage());
                     return null;
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(null);
         }
@@ -611,7 +647,7 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return java.util.List.<GitService.FileDiff>of();
@@ -623,7 +659,7 @@ public final class McGitCore implements Closeable {
                     logger.warn("Diff preview failed: " + e.getMessage());
                     return java.util.List.<GitService.FileDiff>of();
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(java.util.List.of());
         }
@@ -639,7 +675,7 @@ public final class McGitCore implements Closeable {
                     GitService.TagResult.fail("core not running"));
         }
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return GitService.TagResult.fail("no git repository yet");
@@ -652,7 +688,7 @@ public final class McGitCore implements Closeable {
                     return GitService.TagResult.fail(
                             e.getMessage() != null ? e.getMessage() : "unknown");
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(
                     GitService.TagResult.fail("core shutting down"));
@@ -680,7 +716,7 @@ public final class McGitCore implements Closeable {
         }
         Path finalTarget = stampTarget;
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return GitService.RestoreResult.fail("no git repository yet");
@@ -693,11 +729,39 @@ public final class McGitCore implements Closeable {
                     return GitService.RestoreResult.fail(
                             e.getMessage() != null ? e.getMessage() : "unknown");
                 }
-            }, executor);
+            });
         } catch (java.util.concurrent.RejectedExecutionException e) {
             return CompletableFuture.completedFuture(
                     GitService.RestoreResult.fail("core shutting down"));
         }
+    }
+
+    /**
+     * {@code /mcgit backup a b} arrives as one space-joined arg. When no
+     * single path literally named {@code "a b"} exists, treat the tokens as
+     * separate paths so multi-path scoping works; a real directory whose
+     * name contains spaces still wins because the joined path exists.
+     */
+    private List<String> expandSpacedPaths(List<String> paths) {
+        if (paths.size() != 1) {
+            return paths;
+        }
+        String p = paths.get(0);
+        if (p == null || p.indexOf(' ') < 0) {
+            return paths;
+        }
+        Path root = serverRoot.toAbsolutePath().normalize();
+        Path cand = root.resolve(p.trim()).normalize();
+        if (cand.startsWith(root) && Files.exists(cand)) {
+            return paths;
+        }
+        List<String> parts = new ArrayList<>();
+        for (String t : p.trim().split("\\s+")) {
+            if (!t.isEmpty()) {
+                parts.add(t);
+            }
+        }
+        return parts.size() > 1 ? parts : paths;
     }
 
     /**
@@ -956,6 +1020,14 @@ public final class McGitCore implements Closeable {
                 Thread.currentThread().interrupt();
             }
         }
+
+        // Tasks still queued when shutdownNow() drained the executor never
+        // ran — complete their futures so callers don't wait forever.
+        for (CompletableFuture<?> f : pendingGit) {
+            f.completeExceptionally(new java.util.concurrent.CancellationException(
+                    "McGit core shut down"));
+        }
+        pendingGit.clear();
 
         GitService git = gitService;
         if (git != null) {

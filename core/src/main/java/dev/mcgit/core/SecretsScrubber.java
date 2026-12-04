@@ -223,9 +223,16 @@ public final class SecretsScrubber {
 
     /**
      * Scrubs arbitrary text line-by-line with the same key/value rules as
-     * {@link #scrub} — used for outbound text (e.g. Discord webhook payloads)
-     * where there is no file extension to gate on. Only lines that look like
-     * {@code secret-key: value} assignments are touched.
+     * {@link #scrub} — used for outbound text (e.g. Discord webhook payloads,
+     * custom commit messages) where there is no file extension to gate on.
+     * Only lines that look like {@code secret-key: value} assignments are
+     * touched.
+     *
+     * <p>Runs regardless of {@link #isActive()}: in RAW mode file contents
+     * are committed verbatim by user choice, but free text is still scrubbed
+     * as defense-in-depth — a commit message or Discord embed could embed a
+     * secret the user never intended to publish, and scrubbing a line that
+     * merely <em>looks</em> secret is harmless.
      */
     public String scrubFreeText(String text) {
         if (text == null || text.isEmpty()) {

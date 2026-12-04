@@ -1195,4 +1195,39 @@ class GitServiceTest {
                 GitService.redactSecrets("git@github.com:org/repo.git"));
         assertNull(GitService.redactSecrets(null));
     }
+
+    // ---- branch switching with a dirty worktree ----
+
+    @Test
+    void ensureBranchCarriesUncommittedChangesAcrossBranchSwitch() throws Exception {
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, null);
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        try {
+            git.ensureBranch("main");
+            Files.writeString(workDir.resolve("server.properties"), "port=1\n");
+            assertEquals(GitService.CommitOutcome.COMMITTED,
+                    git.commitAll("base", "A", "a@a", scrubber).outcome());
+
+            // Diverge: "dev" carries a different version of the same file.
+            git.ensureBranch("dev");
+            Files.writeString(workDir.resolve("server.properties"), "port=2\n");
+            git.commitAll("dev", "A", "a@a", scrubber);
+
+            // Dirty the file, then switch back — a plain checkout conflicts
+            // because the file differs between branches AND has local edits.
+            Files.writeString(workDir.resolve("server.properties"), "port=3-local\n");
+            git.ensureBranch("main");
+
+            assertEquals("port=3-local\n",
+                    Files.readString(workDir.resolve("server.properties")),
+                    "local edits must survive the branch switch");
+            try (Git check = Git.open(workDir.toFile())) {
+                assertEquals("main", check.getRepository().getBranch());
+            }
+        } finally {
+            git.close();
+        }
+    }
 }

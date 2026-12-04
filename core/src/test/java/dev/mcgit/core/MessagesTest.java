@@ -34,4 +34,20 @@ class MessagesTest {
     void missingKeyFallsBackToKeyItself() {
         assertEquals("no.such.key", messages().t("no.such.key"));
     }
+
+    @Test
+    void substitutedValuesAreNotRescanned() {
+        // Regression: sequential String.replace used to re-scan inserted
+        // values, so a value containing "{b}" would be rewritten by a later
+        // placeholder pair. Single-pass substitution must not do that.
+        Messages m = Messages.of(Map.of("t", "{a} then {b}"));
+        assertEquals("{b} then SECRET",
+                m.t("t", "a", "{b}", "b", "SECRET"));
+    }
+
+    @Test
+    void unknownPlaceholdersPassThroughUntouched() {
+        Messages m = Messages.of(Map.of("t", "hi {unknown} {name}"));
+        assertEquals("hi {unknown} bob", m.t("t", "name", "bob"));
+    }
 }

@@ -268,8 +268,8 @@ public final class McGitConfigLoader {
                 # Documentation: each server pushes its own branch to a single repo.
 
                 # UI language — a file name inside languages/ without the .yml
-                # extension. Bundled: en_us, ru_ru, tr_tr. Add your own <locale>.yml
-                # there and set it here, then /mcgit reload.
+                # extension. Bundled: en_us, ru_ru, tr_tr, es_es. Add your own
+                # <locale>.yml there and set it here, then /mcgit reload.
                 language: "en_us"
 
                 repo:
@@ -281,7 +281,11 @@ public final class McGitConfigLoader {
                 git:
                   author-name: "McGit"
                   author-email: "mcgit@localhost"
-                  # {timestamp} is replaced at commit time.
+                  # Commit message template. Placeholders (resolved at commit time):
+                  #   {timestamp} {date} {time}  {branch}  {hostname} {server}
+                  #   {worlds-count}  {platform}
+                  # {worlds-count} is the loaded world count on Bukkit servers and "n/a"
+                  # on proxies. /mcgit commit -m "msg" overrides the template entirely.
                   commit-message: "mcgit backup {timestamp}"
                   # Push to remote after each commit. Set false to only commit locally.
                   auto-push: true
@@ -308,7 +312,9 @@ public final class McGitConfigLoader {
                   # strict = redact values of secret-looking keys in the committed blobs.
                   # raw    = commit file contents verbatim (only for private repos you fully trust).
                   mode: strict
-                  # Extra regex fragments matched against config keys, e.g. "discord\\\\.gg" style keys.
+                  # Extra regex fragments matched against config keys, e.g. "discord\\\\.gg".
+                  # These are regular expressions — keep them simple; a pathological
+                  # pattern can stall the git thread during scrubbing.
                   extra-key-patterns: []
 
                 ignore:

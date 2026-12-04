@@ -123,7 +123,7 @@ public final class LanguageFiles {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            Files.writeString(file, "language: " + locale + "\n",
+            Files.writeString(file, "language: \"" + locale + "\"\n",
                     StandardCharsets.UTF_8);
             return file;
         }
@@ -134,7 +134,7 @@ public final class LanguageFiles {
             Matcher m = LANGUAGE_LINE.matcher(lines.get(i));
             if (m.matches()) {
                 String comment = m.group(3) != null ? " " + m.group(3) : "";
-                lines.set(i, m.group(1) + locale + comment);
+                lines.set(i, m.group(1) + '"' + locale + '"' + comment);
                 replaced = true;
                 break;
             }
@@ -142,7 +142,7 @@ public final class LanguageFiles {
         if (!replaced) {
             // New top-level key — column 0 keeps it outside any nested map,
             // so appending is safe regardless of the file's current tail.
-            lines.add("language: " + locale);
+            lines.add("language: \"" + locale + "\"");
         }
         Files.write(file, lines, StandardCharsets.UTF_8);
         return file;

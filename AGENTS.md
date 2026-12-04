@@ -363,3 +363,34 @@ response with ready-to-paste SpigotMC texts:
 - Bukkit `bukkitEnv()` guards `Bukkit.getWorlds()` separately — a Folia/API
   failure degrades only `{worlds-count}` to "n/a", not the whole snapshot.
 - Bungee `onEnable` returns early when `core.start()` fails (was NPE cascade).
+
+## M18 additions (v0.3.13, low audit fixes)
+
+- `GitService.ensureBranch` catches `CheckoutConflictException` and falls
+  back to `checkoutCarryingLocalChanges`: snapshot conflicting regular
+  files → `checkout().setForced(true)` → write bytes back. Local runtime
+  edits survive a branch switch; the backup then commits current worktree
+  state on the target branch. Non-file conflicts (dirs/symlinks) are NOT
+  preserved — logged as warn.
+- `McGitCore.submitGit(Supplier)` wraps every `supplyAsync` — futures are
+  tracked in `pendingGit` and `close()` completes drained ones
+  exceptionally (CancellationException) so command replies can't hang.
+- `Messages.t(key, pairs)` is single-pass: substituted values are never
+  re-scanned for `{placeholder}` tokens.
+- `/mcgit backup a b` (joined arg, no literal "a b" path) splits into
+  multiple paths via `expandSpacedPaths`; real space-containing dirs still
+  win because the joined path exists.
+- `GitService.diffPreview` includes `st.getConflicting()` as MODIFIED;
+  dead `fetchRemote()` overload removed; `collectIgnored` capped at
+  10 000 entries.
+- `UpdateChecker.check()` catches RejectedExecutionException (close()
+  race) and resets `inFlight` — previously checks would silently stop
+  forever after a late-fire during shutdown.
+- `LanguageFiles.updateLanguage` writes `language: "locale"` quoted,
+  matching the generated template.
+- plugin.yml usage gained `lang`; velocity-plugin.json url is the real
+  repo; writeDefault comments list es_es + all commit-message
+  placeholders + warn that extra-key-patterns are regexes.
+- `SecretsScrubber.scrubFreeText` intentionally ignores secrets.mode —
+  documented as defense-in-depth for outbound text (commit messages,
+  Discord embeds).

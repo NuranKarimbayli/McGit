@@ -195,9 +195,57 @@ public final class GitService implements Closeable {
         }
 
         if (!branch.equals(repo.getBranch())) {
-            git.checkout().setName(branch).call();
+            try {
+                git.checkout().setName(branch).call();
+            } catch (org.eclipse.jgit.api.errors.CheckoutConflictException e) {
+                checkoutCarryingLocalChanges(branch, e);
+            }
             log.debug("Checked out branch " + branch);
         }
+    }
+
+    /**
+     * Fallback for {@link #ensureBranch} when a plain checkout is refused:
+     * the worktree holds uncommitted changes in files that also differ
+     * between branches (runtime-rewritten configs like
+     * {@code server.properties}). A forced checkout alone would silently
+     * drop those edits, so the conflicting files are snapshotted first and
+     * written back afterwards — the backup then commits the CURRENT
+     * worktree content onto the target branch, exactly what a same-branch
+     * backup would have produced.
+     */
+    private void checkoutCarryingLocalChanges(String branch,
+            org.eclipse.jgit.api.errors.CheckoutConflictException conflict)
+            throws Exception {
+        List<String> paths = conflict.getConflictingPaths();
+        Map<String, byte[]> saved = new LinkedHashMap<>();
+        List<String> skipped = new ArrayList<>();
+        for (String rel : paths == null ? List.<String>of() : paths) {
+            Path f = workDir.resolve(rel).normalize();
+            if (!f.startsWith(workDir) || !Files.isRegularFile(f)) {
+                skipped.add(rel);
+                continue;
+            }
+            try {
+                saved.put(rel, Files.readAllBytes(f));
+            } catch (IOException e) {
+                skipped.add(rel);
+            }
+        }
+        git.checkout().setName(branch).setForced(true).call();
+        for (Map.Entry<String, byte[]> e : saved.entrySet()) {
+            Path f = workDir.resolve(e.getKey()).normalize();
+            if (f.getParent() != null) {
+                Files.createDirectories(f.getParent());
+            }
+            Files.write(f, e.getValue());
+        }
+        if (!skipped.isEmpty()) {
+            log.warn("Branch switch to " + branch + " could not preserve "
+                    + "non-file conflicting paths: " + skipped);
+        }
+        log.info("Checked out " + branch + " carrying " + saved.size()
+                + " locally-modified file(s) across the branch switch");
     }
 
     /**
@@ -903,6 +951,9 @@ public final class GitService implements Closeable {
         for (String p : st.getUntracked()) {
             paths.putIfAbsent(p, ChangeKind.UNTRACKED);
         }
+        for (String p : st.getConflicting()) {
+            paths.putIfAbsent(p, ChangeKind.MODIFIED);
+        }
         if (pathPrefixes != null && !pathPrefixes.isEmpty()) {
             List<String> prefixes = pathPrefixes.stream()
                     .map(p -> p.replace('\\', '/').replaceAll("/+$", ""))
@@ -1187,11 +1238,6 @@ public final class GitService implements Closeable {
         }
     }
 
-    /** Fetches every configured refspec (legacy behavior). */
-    public boolean fetchRemote() {
-        return fetchRemote(null, null);
-    }
-
     /**
      * Tip commit of {@code branch} for dashboard display: prefers the remote
      * tracking ref {@code refs/remotes/origin/<branch>}, falls back to the
@@ -1466,11 +1512,21 @@ public final class GitService implements Closeable {
         return new IgnoreReport(true, scopes.anyRules(), out);
     }
 
+    /** Upper bound for {@code /mcgit ignores} output — the scan stops early
+     *  beyond this rather than walking a pathological worktree indefinitely. */
+    private static final int MAX_IGNORED_ENTRIES = 10_000;
+
     /** Recursive scan; prunes (does not descend into) ignored directories. */
     private void collectIgnored(Path dir, String relPrefix, IgnoreScopes scopes,
                                 List<String> out) throws IOException {
+        if (out.size() >= MAX_IGNORED_ENTRIES) {
+            return;
+        }
         try (java.util.stream.Stream<Path> stream = Files.list(dir)) {
             for (Path p : (Iterable<Path>) stream::iterator) {
+                if (out.size() >= MAX_IGNORED_ENTRIES) {
+                    return;
+                }
                 String name = p.getFileName().toString();
                 if (name.equals(".git")) {
                     continue;

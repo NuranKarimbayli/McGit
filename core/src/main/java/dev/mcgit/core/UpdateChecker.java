@@ -84,16 +84,23 @@ public final class UpdateChecker implements Closeable {
             return CompletableFuture.completedFuture(latest);
         }
         CompletableFuture<UpdateInfo> result = new CompletableFuture<>();
-        executor.submit(() -> {
-            try {
-                result.complete(fetch());
-            } catch (Throwable t) {
-                log.debug("McGit update check failed: " + t.getMessage());
-                result.complete(null);
-            } finally {
-                inFlight.set(false);
-            }
-        });
+        try {
+            executor.submit(() -> {
+                try {
+                    result.complete(fetch());
+                } catch (Throwable t) {
+                    log.debug("McGit update check failed: " + t.getMessage());
+                    result.complete(null);
+                } finally {
+                    inFlight.set(false);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // close() raced this check — without the reset, inFlight would
+            // stay true forever and every later check() would short-circuit.
+            inFlight.set(false);
+            return CompletableFuture.completedFuture(latest);
+        }
         return result;
     }
 

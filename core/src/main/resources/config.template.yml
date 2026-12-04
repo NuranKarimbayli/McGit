@@ -70,6 +70,8 @@ secrets:
   #          trust — secrets.local.yml is the safer place for real secrets).
   mode: strict
   # Extra regex fragments matched against config keys, e.g. "discord\\.gg".
+  # These are regular expressions — keep them simple; a pathological pattern
+  # can stall the git thread during scrubbing.
   extra-key-patterns: []
 
 ignore:

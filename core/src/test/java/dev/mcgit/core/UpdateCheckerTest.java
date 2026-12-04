@@ -2,6 +2,8 @@ package dev.mcgit.core;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.CompletableFuture;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Tests for {@link UpdateChecker} version logic and release parsing. */
@@ -95,5 +97,16 @@ class UpdateCheckerTest {
         } finally {
             c.close();
         }
+    }
+
+    @Test
+    void checkAfterCloseReturnsCompletedFuture() {
+        UpdateChecker c = checker("0.2.10");
+        c.close();
+        // submit() on the dead executor must not throw nor leave inFlight
+        // stuck — a later check would otherwise be skipped forever.
+        CompletableFuture<UpdateChecker.UpdateInfo> f =
+                assertDoesNotThrow(c::check);
+        assertTrue(f.isDone());
     }
 }

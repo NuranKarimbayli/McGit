@@ -3,7 +3,7 @@
   "name": "McGit",
   "version": "${version}",
   "description": "Git-backed backup of proxy configuration, committed to a single repository with one branch per server.",
-  "url": "https://github.com/",
+  "url": "https://github.com/NuranKarimbayli/McGit",
   "authors": [
     "Nuran"
   ],

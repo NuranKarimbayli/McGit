@@ -86,7 +86,7 @@ class LanguageFilesTest {
         assertEquals(cfg, written);
 
         String text = Files.readString(cfg);
-        assertTrue(text.contains("language: tr_tr # UI language"),
+        assertTrue(text.contains("language: \"tr_tr\" # UI language"),
                 "value swapped, comment kept: " + text);
         assertTrue(text.contains("auto-push: true"), "other keys untouched");
         assertTrue(text.contains("# McGit configuration"), "header comment kept");
@@ -104,10 +104,10 @@ class LanguageFilesTest {
 
         LanguageFiles.updateLanguage(cfg, null, "es_es");
         String text = Files.readString(cfg);
-        assertTrue(text.contains("language: es_es"), "key appended: " + text);
+        assertTrue(text.contains("language: \"es_es\""), "key appended: " + text);
         assertTrue(text.contains("branch: \"servers/x\""), "nested keys untouched");
         // Appended key must be top-level (column 0).
-        assertTrue(text.lines().anyMatch(l -> l.equals("language: es_es")));
+        assertTrue(text.lines().anyMatch(l -> l.equals("language: \"es_es\"")));
     }
 
     @Test
@@ -119,7 +119,7 @@ class LanguageFilesTest {
 
         Path written = LanguageFiles.updateLanguage(cfg, secrets, "tr_tr");
         assertEquals(secrets, written, "secrets.local.yml wins the merge");
-        assertTrue(Files.readString(secrets).contains("language: tr_tr"));
+        assertTrue(Files.readString(secrets).contains("language: \"tr_tr\""));
         assertTrue(Files.readString(cfg).contains("language: en_us"),
                 "mcgit.yml must stay untouched — secrets.local.yml overrides it");
     }
@@ -133,6 +133,6 @@ class LanguageFilesTest {
 
         Path written = LanguageFiles.updateLanguage(cfg, secrets, "es_es");
         assertEquals(cfg, written);
-        assertTrue(Files.readString(cfg).contains("language: es_es"));
+        assertTrue(Files.readString(cfg).contains("language: \"es_es\""));
     }
 }

@@ -302,6 +302,26 @@ class McGitCoreTest {
     }
 
     @Test
+    void scopedBackupSplitsJoinedMultiPathArg() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedScopedTree();
+
+        // Simulates `/mcgit backup plugins/Essentials server.properties` —
+        // the router joins args into one string; it is split into separate
+        // paths because no single "a b" path exists.
+        BackupResult result = core.backupNow(dev.mcgit.core.BackupTrigger.MANUAL,
+                null, List.of("plugins/Essentials server.properties"))
+                .get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.SUCCESS, result.status());
+
+        List<GitService.FileDiff> remaining = core.diff().get(5, TimeUnit.SECONDS);
+        assertFalse(remaining.stream().anyMatch(d -> d.path().equals("server.properties")
+                        || d.path().startsWith("plugins/Essentials")),
+                "both split paths must be committed: " + remaining);
+        core.close();
+    }
+
+    @Test
     void suggestPathsListsRootEntries() throws Exception {
         McGitCore core = new McGitCore(serverRoot, writeConfig(""), QUIET);
         Files.createDirectories(serverRoot.resolve("plugins/Essentials"));
