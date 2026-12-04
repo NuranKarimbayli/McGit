@@ -308,3 +308,20 @@ response with ready-to-paste SpigotMC texts:
   itself; existing dir → ignored descendants; `..`/absolute → empty.
 - Depth-2 tab-completion: `ignores` shares `suggestPaths` with `backup`
   (permission-gated by mcgit.ignores).
+
+## M16 additions (audit fixes)
+
+- `SecretsScrubber` now covers non-`key:value` secret material: PEM
+  `PRIVATE KEY` armor blocks are body-redacted (CERTIFICATE/PUBLIC KEY
+  untouched), and single-line `.key`/`.token`/`.secret`/`.pem` files are
+  treated as bare secrets → whole content becomes `********`. `.env` is
+  NOT a bare container (structured KEY=value). `isSecretContainer(path)`
+  lets `GitService.applyScrub` warn ONCE per path when such a file commits
+  unscrubbed (multi-line/unparseable content still passes through).
+- `GitService.redactSecrets(text)` strips `scheme://user:pass@` userinfo
+  and `?token=`/`?access_token=`/`?sig=` etc. query values — applied to
+  push logs, PushResult details, recovery warnings, `backupConfigError`,
+  and the doBackup catch-all, because `repo.url` may embed a PAT.
+- `McGitCore.backupNow` world-save failure now emits FAILED phase +
+  BackupResult like every other outcome — previously listeners (BossBar,
+  Discord) hung on SAVING_WORLDS forever.

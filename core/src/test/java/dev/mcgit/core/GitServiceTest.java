@@ -1070,4 +1070,34 @@ class GitServiceTest {
         }
         git.close();
     }
+
+    // ---- credential redaction (repo.url may embed a PAT) ----
+
+    @Test
+    void redactSecretsStripsUserinfoFromUrls() {
+        assertEquals("https://github.com/org/repo.git",
+                GitService.redactSecrets(
+                        "https://user:ghp_secret123@github.com/org/repo.git"));
+        assertEquals("Pushed HEAD to https://github.com/o/r done",
+                GitService.redactSecrets(
+                        "Pushed HEAD to https://oauth2:tok@github.com/o/r done"));
+    }
+
+    @Test
+    void redactSecretsMasksCredentialQueryParams() {
+        assertEquals("https://host/r.git?token=***&x=1",
+                GitService.redactSecrets("https://host/r.git?token=abc123&x=1"));
+        assertEquals("https://host/r.git?access_token=***",
+                GitService.redactSecrets("https://host/r.git?access_token=abc"));
+    }
+
+    @Test
+    void redactSecretsLeavesCleanUrlsAndScpStyleAlone() {
+        assertEquals("https://github.com/org/repo.git",
+                GitService.redactSecrets("https://github.com/org/repo.git"));
+        // scp-style ssh remote carries no password — nothing to strip.
+        assertEquals("git@github.com:org/repo.git",
+                GitService.redactSecrets("git@github.com:org/repo.git"));
+        assertNull(GitService.redactSecrets(null));
+    }
 }

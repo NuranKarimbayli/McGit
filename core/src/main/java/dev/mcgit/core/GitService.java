@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -75,6 +76,10 @@ public final class GitService implements Closeable {
     private final Path workDir;
     private final McGitLogger log;
     private Git git;
+
+    /** Secret-container paths already warned about committing unscrubbed. */
+    private final Set<String> unscannedSecretWarnings =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public GitService(Path workDir, McGitLogger log) {
         this.workDir = java.util.Objects.requireNonNull(workDir, "workDir");
@@ -512,6 +517,18 @@ public final class GitService implements Closeable {
                     }
                     byte[] scrubbed = scrubber.scrub(path, original);
                     if (scrubbed == original) {
+                        // Secret-container files the scrubber cannot parse
+                        // (multi-line .key/.pem/etc. with no key:value lines
+                        // and no PEM armor) are committed verbatim — warn
+                        // once per path so the gap isn't silent.
+                        if (original.length > 0 && scrubber.isSecretContainer(path)
+                                && unscannedSecretWarnings.add(path)) {
+                            log.warn("Committed " + path + " without redaction —"
+                                    + " secret-container file has no recognizable"
+                                    + " key:value assignments or PEM private-key"
+                                    + " block. Review it, or set secrets.mode: raw"
+                                    + " deliberately if it is safe to store.");
+                        }
                         continue;
                     }
                     ObjectId blobId = inserter.insert(Constants.OBJ_BLOB, scrubbed);
@@ -577,14 +594,16 @@ public final class GitService implements Closeable {
                 return PushResult.failure(String.join(", ", problems));
             }
             long ms = (System.nanoTime() - start) / 1_000_000;
-            log.info("Pushed HEAD to " + remoteUrl + " [" + branch + "] (" + ms + "ms)");
+            log.info("Pushed HEAD to " + redactSecrets(remoteUrl)
+                    + " [" + branch + "] (" + ms + "ms)");
             lastPushAt = System.currentTimeMillis();
             return PushResult.success();
         } catch (GitAPIException e) {
             // Authentication and network failures surface here (often wrapped
             // TransportExceptions). The message never contains the token —
             // credentials go through the provider, not the URL.
-            return PushResult.failure("push failed: " + abbreviate(e.getMessage()));
+            return PushResult.failure(
+                    "push failed: " + abbreviate(redactSecrets(e.getMessage())));
         }
     }
 
@@ -630,7 +649,7 @@ public final class GitService implements Closeable {
             }
             return push(remoteUrl, branch, username, token);
         } catch (Exception e) {
-            log.warn("Push recovery failed: " + e.getMessage());
+            log.warn("Push recovery failed: " + redactSecrets(e.getMessage()));
             return result;
         }
     }
@@ -1387,6 +1406,28 @@ public final class GitService implements Closeable {
         }
         s = s.replaceAll("\\s+", " ").trim();
         return s.length() > 200 ? s.substring(0, 200) + "…" : s;
+    }
+
+    /** {@code scheme://user:pass@host} → {@code scheme://host} anywhere in text. */
+    private static final Pattern URL_USERINFO = Pattern.compile(
+            "(?i)([a-z][a-z0-9+.-]*://)[^/\\s?\"']*@");
+
+    /** Credential-ish query params ({@code ?token=…}) → {@code ?token=***}. */
+    private static final Pattern URL_SECRET_QUERY = Pattern.compile(
+            "(?i)([?&](?:token|access_token|api_key|key|secret|password|sig)=)[^&\\s\"']*");
+
+    /**
+     * Strips credentials embedded in URLs or query strings from arbitrary
+     * text. Applied to anything derived from {@code repo.url} before it
+     * reaches logs, chat messages, or webhooks — users may legitimately
+     * embed a PAT in the URL and it must never be echoed back.
+     */
+    static String redactSecrets(String text) {
+        if (text == null) {
+            return null;
+        }
+        String out = URL_USERINFO.matcher(text).replaceAll("$1");
+        return URL_SECRET_QUERY.matcher(out).replaceAll("$1***");
     }
 
     @Override

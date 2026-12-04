@@ -271,10 +271,20 @@ public final class McGitCore implements Closeable {
                 worldSaver.saveAll();
             }
         } catch (Throwable t) {
+            // Same terminal contract as the async path: lastResult before
+            // busy=false, then FAILED phase + result — otherwise listeners
+            // (BossBar, Discord) hang on the SAVING_WORLDS phase forever.
+            BackupResult r = BackupResult.of(BackupResult.Status.FAILED,
+                            "world save failed: "
+                                    + GitService.redactSecrets(abbreviate(t)))
+                    .withMeta(activeTrigger, activeStats,
+                            (System.nanoTime() - submittedNanos) / 1_000_000);
+            lastResult = r;
             busy.set(false);
             logger.error("World save failed — backup aborted", t);
-            return CompletableFuture.completedFuture(
-                    BackupResult.of(BackupResult.Status.FAILED, "world save failed: " + t));
+            emitPhase(BackupPhase.FAILED);
+            emitResult(r);
+            return CompletableFuture.completedFuture(r);
         }
         CompletableFuture<BackupResult> future;
         try {
@@ -827,7 +837,8 @@ public final class McGitCore implements Closeable {
             return BackupResult.success(commit.commitId(), pushed);
         } catch (Exception e) {
             logger.error("Backup failed", e);
-            return BackupResult.of(BackupResult.Status.FAILED, abbreviate(e));
+            return BackupResult.of(BackupResult.Status.FAILED,
+                    GitService.redactSecrets(abbreviate(e)));
         }
     }
 
@@ -894,7 +905,8 @@ public final class McGitCore implements Closeable {
             return "repo.url is not configured in " + configFile;
         }
         if (repoScheme(cfg.repoUrl) == null) {
-            String url = cfg.repoUrl.trim().replaceAll("\\s+", " ");
+            String url = GitService.redactSecrets(
+                    cfg.repoUrl.trim().replaceAll("\\s+", " "));
             return "unsupported repo.url scheme — expected http(s)://, git://, ssh:// or file://: "
                     + (url.length() > 120 ? url.substring(0, 120) + "…" : url);
         }

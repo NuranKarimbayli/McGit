@@ -6,6 +6,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,6 +32,32 @@ public final class SecretsScrubber {
             // Binary sniffing in scrub() still protects non-text content.
             "env", "secret", "token", "key", "pem"
     );
+
+    /**
+     * Secret-container extensions whose whole content may be credential
+     * material with no {@code key: value} syntax at all. {@code .env} is
+     * deliberately excluded — it is structured {@code KEY=value} data and a
+     * bare-token rule would nuke legitimate single-variable files.
+     */
+    private static final java.util.Set<String> BARE_SECRET_EXTENSIONS = java.util.Set.of(
+            "secret", "token", "key", "pem"
+    );
+
+    /** Bounds for the bare-secret whole-file rule. */
+    private static final int BARE_SECRET_MIN = 8;
+    private static final int BARE_SECRET_MAX = 4096;
+
+    /**
+     * PEM armor blocks holding private key material:
+     * {@code -----BEGIN <label> PRIVATE KEY[ BLOCK]----- … -----END <label>-----}.
+     * Group 1 = BEGIN line, group 2 = key label (back-referenced so BEGIN/END
+     * labels must match), group 3 = END line. Public armor (CERTIFICATE,
+     * PUBLIC KEY) does not match.
+     */
+    private static final Pattern PEM_PRIVATE_KEY = Pattern.compile(
+            "(-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----)"
+                    + "[\\s\\S]*?"
+                    + "(-----END \\2-----)");
 
     /**
      * Built-in key fragments (matched case-insensitively against the key name).
@@ -75,6 +102,67 @@ public final class SecretsScrubber {
     }
 
     /**
+     * Whether {@code repoRelativePath} uses a secret-container extension
+     * ({@code .key}, {@code .token}, {@code .secret}, {@code .pem}) whose
+     * content may be a bare credential the line-based scrubber cannot parse.
+     * Callers use this to warn when such a file was committed unscrubbed.
+     */
+    public boolean isSecretContainer(String repoRelativePath) {
+        if (repoRelativePath == null) {
+            return false;
+        }
+        int dot = repoRelativePath.lastIndexOf('.');
+        if (dot < 0) {
+            return false;
+        }
+        return BARE_SECRET_EXTENSIONS.contains(
+                repoRelativePath.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Whole-file bare-secret check: the trimmed content must be a single
+     * non-comment line of plausible credential length. Multi-line and
+     * structured files are left to the line-based pass — callers should warn
+     * via {@link #isSecretContainer} when nothing could be redacted.
+     */
+    private boolean isBareSecret(String repoRelativePath, String text) {
+        if (!isSecretContainer(repoRelativePath)) {
+            return false;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() < BARE_SECRET_MIN || trimmed.length() > BARE_SECRET_MAX) {
+            return false;
+        }
+        if (trimmed.indexOf('\n') >= 0 || trimmed.indexOf('\r') >= 0) {
+            return false;
+        }
+        char first = trimmed.charAt(0);
+        return first != '#' && first != ';' && !trimmed.startsWith("//");
+    }
+
+    /**
+     * Replaces the base64 body of every PEM private-key armor block with
+     * {@link #REDACTED}, preserving the BEGIN/END lines. Runs before the
+     * line-based pass because armor contains no {@code key: value} syntax.
+     */
+    private static String scrubPrivateKeyBlocks(String text) {
+        Matcher m = PEM_PRIVATE_KEY.matcher(text);
+        if (!m.find()) {
+            return text;
+        }
+        StringBuilder sb = new StringBuilder(text.length());
+        int pos = 0;
+        do {
+            sb.append(text, pos, m.start());
+            sb.append(m.group(1)).append('\n').append(REDACTED).append('\n')
+                    .append(m.group(3));
+            pos = m.end();
+        } while (m.find());
+        sb.append(text, pos, text.length());
+        return sb.toString();
+    }
+
+    /**
      * Returns scrubbed content, or the original bytes if nothing changed.
      * Never returns null.
      */
@@ -103,12 +191,23 @@ public final class SecretsScrubber {
         } catch (CharacterCodingException e) {
             return content;
         }
+        // PEM private-key armor first — armor bodies have no key:value
+        // syntax, so the cheap bail-outs below would skip them entirely.
+        String working = scrubPrivateKeyBlocks(text);
+        boolean changed = !working.equals(text);
+
+        // Bare-secret files (.key/.token/.secret/.pem): a single-line file
+        // whose whole content is one credential gets fully redacted — there
+        // is no key name for the line-based pass to match.
+        if (!changed && isBareSecret(repoRelativePath, working)) {
+            return (REDACTED + "\n").getBytes(StandardCharsets.UTF_8);
+        }
+
         // Cheap bail-out: no key-like separator at all.
-        if (text.indexOf(':') < 0 && text.indexOf('=') < 0) {
+        if (!changed && working.indexOf(':') < 0 && working.indexOf('=') < 0) {
             return content;
         }
-        String[] lines = text.split("\n", -1);
-        boolean changed = false;
+        String[] lines = working.split("\n", -1);
         for (int i = 0; i < lines.length; i++) {
             String scrubbed = scrubLine(lines[i]);
             if (!scrubbed.equals(lines[i])) {

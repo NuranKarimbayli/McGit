@@ -192,6 +192,39 @@ class McGitCoreTest {
         core.close();
     }
 
+    /**
+     * A world-save failure happens AFTER SAVING_WORLDS is emitted but BEFORE
+     * the async pipeline runs — it must still deliver the terminal FAILED
+     * phase + result, or BossBar/Discord listeners hang forever.
+     */
+    @Test
+    void worldSaveFailureEmitsFailedPhaseAndResult() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.setWorldSaver(() -> {
+            throw new RuntimeException("disk full");
+        });
+
+        List<BackupPhase> phases = java.util.Collections.synchronizedList(
+                new java.util.ArrayList<>());
+        List<BackupResult> results = java.util.Collections.synchronizedList(
+                new java.util.ArrayList<>());
+        core.setBackupListener(new BackupListener() {
+            public void onPhase(BackupPhase phase) { phases.add(phase); }
+            public void onResult(BackupResult result) { results.add(result); }
+        });
+
+        BackupResult r = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.FAILED, r.status());
+        assertTrue(r.detail() != null && r.detail().contains("world save failed"),
+                "detail must name the failure: " + r.detail());
+        assertEquals(List.of(BackupPhase.SAVING_WORLDS, BackupPhase.FAILED), phases,
+                "listeners must see a terminal FAILED phase, not hang on SAVING_WORLDS");
+        assertEquals(1, results.size());
+        assertEquals(r, results.get(0));
+        core.close();
+    }
+
     // ---- path-scoped backup (/mcgit backup <path>) ----
 
     private void seedScopedTree() throws Exception {

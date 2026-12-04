@@ -115,4 +115,75 @@ class SecretsScrubberTest {
         assertTrue(s.appliesTo("forwarding.secret"));
         assertTrue(s.appliesTo("server.key"));
     }
+
+    @Test
+    void redactsPemPrivateKeyBlock() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        String pem = "-----BEGIN RSA PRIVATE KEY-----\n"
+                + "MIIEowIBAAKCAQEA7fakebase64\n"
+                + "morebase64==\n"
+                + "-----END RSA PRIVATE KEY-----\n";
+        String out = new String(s.scrub("plugins/SomePlugin/server.key",
+                pem.getBytes()));
+        assertTrue(out.contains("-----BEGIN RSA PRIVATE KEY-----"));
+        assertTrue(out.contains("********"));
+        assertTrue(out.contains("-----END RSA PRIVATE KEY-----"));
+        assertFalse(out.contains("MIIEowIBAAKCAQEA7fakebase64"),
+                "private key material must not survive scrubbing");
+    }
+
+    @Test
+    void leavesPemCertificateUntouched() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        // CERTIFICATE armor is public material — the PRIVATE KEY pattern
+        // must not match it.
+        byte[] cert = ("-----BEGIN CERTIFICATE-----\n"
+                + "MIIBfakecertdata\n"
+                + "-----END CERTIFICATE-----\n").getBytes();
+        assertSame(cert, s.scrub("ca.pem", cert));
+    }
+
+    @Test
+    void redactsBareSecretFile() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        byte[] in = "ghp_abcdefghijklmnopqrstuvwxyz123456".getBytes();
+        assertEquals("********\n",
+                new String(s.scrub("plugins/SomePlugin/api.key", in)));
+    }
+
+    @Test
+    void multiLineKeyFilePassesThroughButIsFlaggedAsContainer() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        byte[] in = "line-one-token-material\nline-two-token-material\n".getBytes();
+        // Multi-line content is not a bare secret and has no key:value
+        // lines — it passes through, but isSecretContainer lets the caller
+        // warn that it was committed unscrubbed.
+        assertSame(in, s.scrub("keystore.key", in));
+        assertTrue(s.isSecretContainer("keystore.key"));
+        assertTrue(s.isSecretContainer("dir/nested/token.txt.secret"));
+        assertFalse(s.isSecretContainer("server.properties"));
+        assertFalse(s.isSecretContainer(".env"));
+        assertFalse(s.isSecretContainer("noextension"));
+    }
+
+    @Test
+    void envFileIsNotTreatedAsBareSecret() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        // .env is structured KEY=value data — a bare-token rule would nuke
+        // legitimate single-variable files, so it stays line-based only.
+        byte[] in = "FOO=bar\n".getBytes();
+        assertSame(in, s.scrub(".env", in));
+    }
+
+    @Test
+    void bareSecretBoundsAndNonContainerExtensions() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        // Too short to be a plausible credential.
+        byte[] tiny = "tiny".getBytes();
+        assertSame(tiny, s.scrub("a.key", tiny));
+        // .txt is scrub-eligible but not a secret container — a lone token
+        // line is left alone.
+        byte[] token = "just-a-token-no-separators".getBytes();
+        assertSame(token, s.scrub("notes.txt", token));
+    }
 }
