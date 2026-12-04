@@ -29,6 +29,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Spigot/Paper adapter for McGit. The plugin data folder is
@@ -50,6 +52,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     private McGitCommand executor;
     /** Alias name → the Command instance we registered (for safe removal). */
     private final Map<String, Command> registeredAliases = new java.util.LinkedHashMap<>();
+    private final AtomicBoolean reloadInProgress = new AtomicBoolean();
 
     @Override
     public void onEnable() {
@@ -58,8 +61,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
         core = new McGitCore(serverRoot, configFile, new BukkitLogger(getLogger()));
         core.setWorldSaver(this::saveAllWorlds);
-        core.setEnvSupplier(() -> new EnvSnapshot(
-                EnvSnapshot.localHostname(), Bukkit.getWorlds().size(), "bukkit"));
+        core.setEnvSupplier(McGitBukkitPlugin::bukkitEnv);
 
         try {
             core.start();
@@ -201,16 +203,66 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         Bukkit.savePlayers();
     }
 
-    /** Rebuilds the core (used by /mcgit reload). Caller is on the main thread. */
-    void reloadCore() throws IOException {
-        if (core != null) {
-            core.close();
+    /**
+     * Commit-template environment for Bukkit. Runs on the git thread —
+     * {@code Bukkit.getWorlds()} is guarded separately so a platform/API
+     * failure degrades only {@code {worlds-count}} (→ "n/a") instead of
+     * falling back the whole snapshot to "unknown"s.
+     */
+    private static EnvSnapshot bukkitEnv() {
+        Integer worlds = null;
+        try {
+            worlds = Bukkit.getWorlds().size();
+        } catch (Throwable ignored) {
+            // Folia/edge APIs may refuse off-region access — degrade gracefully.
         }
+        return new EnvSnapshot(EnvSnapshot.localHostname(), worlds, "bukkit");
+    }
+
+    /**
+     * Async {@code /mcgit reload}: {@code core.close()} can block ~15s
+     * waiting for an in-flight backup — it must never run on the command or
+     * global-region thread. The close itself is pure core (safe on any
+     * thread); the rebuild hops back to the platform thread because it
+     * touches the command map and schedulers. The returned future completes
+     * on the platform thread once the new core is live.
+     */
+    CompletableFuture<Void> reloadCoreAsync() {
+        if (!reloadInProgress.compareAndSet(false, true)) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("reload already in progress"));
+        }
+        McGitCore old = core;
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        CompletableFuture.runAsync(() -> {
+                    try {
+                        if (old != null) {
+                            old.close();
+                        }
+                    } catch (Throwable t) {
+                        getLogger().warning("Error while closing McGit core: " + t);
+                    }
+                })
+                .thenRun(() -> Sync.run(this, () -> {
+                    try {
+                        rebuildCore();
+                        result.complete(null);
+                    } catch (Exception e) {
+                        getLogger().warning("McGit reload failed: " + e);
+                        result.completeExceptionally(e);
+                    } finally {
+                        reloadInProgress.set(false);
+                    }
+                }));
+        return result;
+    }
+
+    /** Platform-thread half of reload: new core + rescheduled hooks. */
+    private void rebuildCore() throws IOException {
         core = new McGitCore(serverRoot,
                 getDataFolder().toPath().resolve("mcgit.yml"), new BukkitLogger(getLogger()));
         core.setWorldSaver(this::saveAllWorlds);
-        core.setEnvSupplier(() -> new EnvSnapshot(
-                EnvSnapshot.localHostname(), Bukkit.getWorlds().size(), "bukkit"));
+        core.setEnvSupplier(McGitBukkitPlugin::bukkitEnv);
         core.start();
         reloadMessages();
         syncAliases(); // re-registers /git, /mg, ... after config reload

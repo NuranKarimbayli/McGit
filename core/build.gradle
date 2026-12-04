@@ -6,6 +6,14 @@ dependencies {
     // httpcore5/httpcore5-h2 come in transitively.
     api 'org.apache.httpcomponents.client5:httpclient5:5.5'
 
+    // SSH transport (ssh:// and git@host:path remotes) lives in a separate
+    // JGit artifact — without it repoScheme() accepts ssh:// but pushes fail.
+    api 'org.eclipse.jgit:org.eclipse.jgit.ssh.apache:7.5.0.202512021534-r'
+
+    // ed25519 key support for the sshd client (optional dep of sshd —
+    // GitHub users commonly deploy ed25519 deploy keys).
+    api 'net.i2p.crypto:eddsa:0.3.0'
+
     // YAML for mcgit.yml parsing / default config generation.
     api 'org.yaml:snakeyaml:2.2'
 

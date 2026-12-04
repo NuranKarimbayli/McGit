@@ -21,7 +21,9 @@ import net.md_5.bungee.api.scheduler.ScheduledTask;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 
 /**
@@ -41,6 +43,7 @@ public final class McGitBungeePlugin extends Plugin {
     private volatile String activeLocale = LanguageManager.DEFAULT_LOCALE;
     private final java.util.List<net.md_5.bungee.api.plugin.Command> aliasCommands =
             new java.util.ArrayList<>();
+    private final AtomicBoolean reloadInProgress = new AtomicBoolean();
 
     @Override
     public void onEnable() {
@@ -54,7 +57,10 @@ public final class McGitBungeePlugin extends Plugin {
         try {
             core.start();
         } catch (IOException e) {
+            // Same contract as Velocity: bail before touching core.config()
+            // (still null) — continuing would NPE in syncAliases/scheduleAutoBackup.
             getLogger().log(Level.SEVERE, "McGit failed to start", e);
+            return;
         }
 
         getProxy().getPluginManager().registerCommand(this, new McGitBungeeCommand(this));
@@ -165,10 +171,46 @@ public final class McGitBungeePlugin extends Plugin {
         aliasCommands.clear();
     }
 
-    void reloadCore() throws IOException {
-        if (core != null) {
-            core.close();
+    /**
+     * Async {@code /mcgit reload}: {@code core.close()} can block ~15s
+     * waiting for an in-flight backup — it must never run on a Netty event
+     * loop. The close is pure core (safe on any thread); the rebuild hops
+     * back onto the proxy scheduler because it touches the plugin manager.
+     * The returned future completes on the scheduler thread once live.
+     */
+    CompletableFuture<Void> reloadCoreAsync() {
+        if (!reloadInProgress.compareAndSet(false, true)) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("reload already in progress"));
         }
+        McGitCore old = core;
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        CompletableFuture.runAsync(() -> {
+                    try {
+                        if (old != null) {
+                            old.close();
+                        }
+                    } catch (Throwable t) {
+                        getLogger().log(Level.WARNING,
+                                "Error while closing McGit core", t);
+                    }
+                })
+                .thenRun(() -> getProxy().getScheduler().schedule(this, () -> {
+                    try {
+                        rebuildCore();
+                        result.complete(null);
+                    } catch (Exception e) {
+                        getLogger().log(Level.WARNING, "McGit reload failed", e);
+                        result.completeExceptionally(e);
+                    } finally {
+                        reloadInProgress.set(false);
+                    }
+                }, 0, TimeUnit.MILLISECONDS));
+        return result;
+    }
+
+    /** Scheduler-thread half of reload: new core + rescheduled hooks. */
+    private void rebuildCore() throws IOException {
         core = new McGitCore(serverRoot,
                 getDataFolder().toPath().resolve("mcgit.yml"), new BungeeLogger(getLogger()));
         core.setEnvSupplier(() -> new EnvSnapshot(

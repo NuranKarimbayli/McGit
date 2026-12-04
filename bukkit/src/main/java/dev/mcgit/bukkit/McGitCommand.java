@@ -145,23 +145,14 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                         : m().t("command.last-backup", "result", describe(last, m())));
             }
             case RELOAD -> {
-                // reloadCore reschedules timers and re-registers the command
-                // map — global state that must run on the global region
-                // thread on Folia (command dispatch may be a region thread).
-                Runnable doReload = () -> {
-                    try {
-                        plugin.reloadCore();
-                        reply(sender, m().t("command.reloaded"));
-                    } catch (Exception e) {
-                        reply(sender, m().t("command.reload-failed", "error",
-                                e.getMessage() != null ? e.getMessage() : "unknown"));
-                    }
-                };
-                if (Sync.modern()) {
-                    Sync.run(plugin, doReload);
-                } else {
-                    doReload.run();
-                }
+                // reloadCoreAsync closes the old core off-thread (it can
+                // block ~15s on an in-flight backup) and rebuilds on the
+                // platform thread — reply() marshals from any thread.
+                plugin.reloadCoreAsync().whenComplete((v, err) -> reply(sender,
+                        err == null ? m().t("command.reloaded")
+                                : m().t("command.reload-failed", "error",
+                                        err.getMessage() != null
+                                                ? err.getMessage() : "unknown")));
             }
             case TREE_HELP -> {
                 tell(sender, m().t("help.tree"));

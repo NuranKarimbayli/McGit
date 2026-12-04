@@ -325,3 +325,41 @@ response with ready-to-paste SpigotMC texts:
 - `McGitCore.backupNow` world-save failure now emits FAILED phase +
   BackupResult like every other outcome — previously listeners (BossBar,
   Discord) hung on SAVING_WORLDS forever.
+
+## M17 additions (v0.3.12, medium audit fixes)
+
+- SSH remotes actually work now: `org.eclipse.jgit.ssh.apache` + `net.i2p
+  .crypto:eddsa` are core deps (sshd 2.16, ed25519 deploy keys). All three
+  shadow jars relocate `org.apache.sshd`, `org.apache.commons.logging`
+  (jcl-over-slf4j) and `net.i2p.crypto` — keep those relocate lines when
+  touching build.gradle files.
+- `GitService.IgnoreScopes` (inner class) = deep ignore evaluation:
+  per-dir `.gitignore` nodes cached by repo-relative dir, `info/exclude`
+  evaluated LAST at root (lowest precedence), deepest-scope-first decisive
+  matching, parent-dir exclusion checked before the path itself. Used by
+  `untrackIgnoredFiles` (commit path) AND `ignoredPaths` (`/mcgit ignores`)
+  — they must stay consistent. `isIgnored(node,…)` helpers remain ONLY for
+  `largeFiles` (root-level approximation is fine for doctor).
+- `GitService.open()` calls `abortStaleMerge()` after `clearStaleLocks()` —
+  leftover MERGE_HEAD from an interrupted push-recovery merge is aborted
+  (hard reset + merge-file cleanup) so the next commit can't become a
+  surprise merge commit.
+- Size caps: `SCRUB_MAX_FILE_BYTES` = 32 MiB — `applyScrub` commits larger
+  scrub-eligible files verbatim + warns once; `onlySecretDiffs` returns
+  "dirty" for them and skips non-`appliesTo` files entirely (no more
+  readAllBytes on every modified file); `diffPreview` summarizes ALL files
+  >2 MB without reading (scrub-eligible giants included).
+- `GitService.fetchRemote(branches, credentials)` overload — dashboard
+  passes the resolved push token so private repos get fresh tips instead of
+  silently-stale local refs.
+- `GitService.redactSecrets` is also applied inside `doBackup`'s catch-all.
+- `/mcgit reload` is ASYNC on all adapters: `reloadCoreAsync()` closes the
+  old core on a worker (close() can block ~15s), rebuilds via
+  `rebuildCore()` on the platform thread (Sync.run / proxy scheduler),
+  guarded by `reloadInProgress` AtomicBoolean → "reload already in
+  progress". Commands complete via `whenComplete` + platform reply hop.
+- `DiscordNotifier.reload()` warns when `webhook-url` is a literal http(s)
+  URL — discord.yml is committed to the repo; prefer `${ENV_VAR}`.
+- Bukkit `bukkitEnv()` guards `Bukkit.getWorlds()` separately — a Folia/API
+  failure degrades only `{worlds-count}` to "n/a", not the whole snapshot.
+- Bungee `onEnable` returns early when `core.start()` fails (was NPE cascade).

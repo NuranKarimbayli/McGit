@@ -22,6 +22,7 @@ McGit is a Gradle multi-module project: a shared `core` module plus one thin ada
 
 * Built against `velocity-api:3.4.0` (Java 17 bytecode) and verified to run on Velocity **3.4, 3.5, and 4.x** — the adapter only uses API signatures identical across those versions. Velocity 4.x itself requires Java 25 (a Velocity requirement, not a plugin one).
 * `org.slf4j` is intentionally not bundled/relocated — Velocity injects it.
+* **Permissions:** Velocity has no `plugin.yml` defaults — every node (`mcgit.use`, `mcgit.backup`, `mcgit.status`, `mcgit.diff`, `mcgit.log`, `mcgit.doctor`, `mcgit.dashboard`, `mcgit.tag`, `mcgit.restore`, `mcgit.ignores`, `mcgit.lang`, `mcgit.reload`, `mcgit.update.notify`, `mcgit.admin`) must be granted by a permissions plugin (e.g. LuckPerms: `lp group default permission set mcgit.use true`). Without it, even ops may get "no permission".
 
 ## BungeeCord notes
 

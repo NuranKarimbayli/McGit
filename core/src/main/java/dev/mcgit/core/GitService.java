@@ -46,6 +46,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -81,6 +82,17 @@ public final class GitService implements Closeable {
     private final Set<String> unscannedSecretWarnings =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /** Paths already warned about exceeding the secret-scrub size limit. */
+    private final Set<String> oversizedScrubWarnings =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Files larger than this are committed unscrubbed (with a warning) rather
+     * than read fully into memory — a giant {@code .yml} would otherwise
+     * spike the heap several-fold during scrubbing.
+     */
+    private static final long SCRUB_MAX_FILE_BYTES = 32L * 1024 * 1024;
+
     public GitService(Path workDir, McGitLogger log) {
         this.workDir = java.util.Objects.requireNonNull(workDir, "workDir");
         this.log = log;
@@ -112,6 +124,24 @@ public final class GitService implements Closeable {
             throw new IOException("No git repository found at " + workDir);
         }
         clearStaleLocks();
+        abortStaleMerge();
+    }
+
+    /**
+     * Removes leftover merge state ({@code MERGE_HEAD} &amp; friends). A merge
+     * can only be started by {@link #pushWithRecovery}'s fetch+merge — if the
+     * git thread was interrupted mid-merge (e.g. shutdown timeout) the state
+     * survives, and the next {@code git.commit()} would silently produce a
+     * merge commit or fail on unmerged paths. Same handling as the conflict
+     * path: hard reset + delete merge files.
+     */
+    private void abortStaleMerge() {
+        if (!Files.exists(workDir.resolve(".git").resolve("MERGE_HEAD"))) {
+            return;
+        }
+        log.warn("Found leftover merge state in .git — aborting merge "
+                + "(interrupted push recovery?)");
+        abortMerge();
     }
 
     /**
@@ -396,21 +426,14 @@ public final class GitService implements Closeable {
      */
     private int untrackIgnoredFiles(Repository repo, List<String> scope)
             throws IOException {
-        Path gitignore = workDir.resolve(".gitignore");
-        if (!Files.isRegularFile(gitignore)) {
-            return 0;
-        }
-        IgnoreNode node = new IgnoreNode();
-        try (InputStream in = Files.newInputStream(gitignore)) {
-            node.parse(in);
-        }
-
+        IgnoreScopes scopes = new IgnoreScopes();
         DirCache dc = repo.readDirCache();
         List<String> toRemove = new ArrayList<>();
         for (int i = 0; i < dc.getEntryCount(); i++) {
             String path = dc.getEntry(i).getPathString();
             // Scoped commits must not touch index entries outside the scope.
-            if (inScope(path, scope) && isIgnored(node, path)) {
+            if (inScope(path, scope)
+                    && scopes.ignoredDeep(path, false) == IgnoreNode.MatchResult.IGNORED) {
                 toRemove.add(path);
             }
         }
@@ -433,6 +456,129 @@ public final class GitService implements Closeable {
             locked.unlock();
         }
         return toRemove.size();
+    }
+
+    /**
+     * Lazily-parsed, per-directory ignore rules for deep {@code .gitignore}
+     * evaluation — nested {@code .gitignore} files and {@code .git/info/exclude}
+     * in addition to the root {@code .gitignore}. Scopes are evaluated
+     * deepest-first (a decisive match in a deeper file wins), and parent
+     * directories are checked before the path itself because git cannot
+     * re-include a file under an excluded directory.
+     */
+    private final class IgnoreScopes {
+        private final Map<String, List<IgnoreNode>> cache = new HashMap<>();
+        private boolean anyRules;
+
+        /**
+         * Ignore nodes for a repo-relative dir ({@code ""} = root), highest
+         * precedence first. Root carries up to two nodes: {@code .gitignore}
+         * then {@code .git/info/exclude} (lower precedence, evaluated last).
+         */
+        List<IgnoreNode> nodesFor(String dir) throws IOException {
+            List<IgnoreNode> nodes = cache.get(dir);
+            if (nodes != null) {
+                return nodes;
+            }
+            nodes = new ArrayList<>();
+            Path gitignore = dir.isEmpty()
+                    ? workDir.resolve(".gitignore")
+                    : workDir.resolve(dir).resolve(".gitignore");
+            if (Files.isRegularFile(gitignore)) {
+                nodes.add(parseIgnore(gitignore));
+            }
+            if (dir.isEmpty()) {
+                Path exclude = workDir.resolve(".git").resolve("info").resolve("exclude");
+                if (Files.isRegularFile(exclude)) {
+                    nodes.add(parseIgnore(exclude));
+                }
+            }
+            if (!nodes.isEmpty()) {
+                anyRules = true;
+            }
+            cache.put(dir, nodes);
+            return nodes;
+        }
+
+        /**
+         * Deepest-first ignore check across every applicable scope. Returns
+         * {@link IgnoreNode.MatchResult#IGNORED}, {@code NOT_IGNORED}, or
+         * {@code null} when no rule matched decisively.
+         */
+        IgnoreNode.MatchResult ignoredDeep(String path, boolean isDir)
+                throws IOException {
+            // Parent dirs first — an excluded directory ignores everything
+            // beneath it regardless of deeper negations.
+            String p = path;
+            for (;;) {
+                int idx = p.lastIndexOf('/');
+                if (idx < 0) {
+                    break;
+                }
+                p = p.substring(0, idx);
+                if (ignoredDeep(p, true) == IgnoreNode.MatchResult.IGNORED) {
+                    return IgnoreNode.MatchResult.IGNORED;
+                }
+            }
+            String dir = parentDir(path);
+            for (;;) {
+                for (IgnoreNode node : nodesFor(dir)) {
+                    String rel = dir.isEmpty() ? path : path.substring(dir.length() + 1);
+                    IgnoreNode.MatchResult r = decisiveInNode(node, rel, isDir);
+                    if (r != null) {
+                        return r;
+                    }
+                }
+                if (dir.isEmpty()) {
+                    return null;
+                }
+                dir = parentDir(dir);
+            }
+        }
+
+        /** True once any ignore file (root, nested, or info/exclude) was seen. */
+        boolean anyRules() {
+            return anyRules;
+        }
+
+        /** Repo-relative parent dir of {@code path}, {@code ""} at top level. */
+        private static String parentDir(String path) {
+            int idx = path.lastIndexOf('/');
+            return idx < 0 ? "" : path.substring(0, idx);
+        }
+
+        private static IgnoreNode parseIgnore(Path file) throws IOException {
+            IgnoreNode node = new IgnoreNode();
+            try (InputStream in = Files.newInputStream(file)) {
+                node.parse(in);
+            }
+            return node;
+        }
+
+        /**
+         * Evaluates {@code path} (relative to the node's base dir) plus its
+         * ancestors within that scope. Returns the decisive result, or
+         * {@code null} when nothing matched — CHECK_PARENT with no ignored
+         * ancestor counts as no match.
+         */
+        private static IgnoreNode.MatchResult decisiveInNode(
+                IgnoreNode node, String path, boolean isDir) {
+            IgnoreNode.MatchResult r = node.isIgnored(path, isDir);
+            if (r == IgnoreNode.MatchResult.IGNORED
+                    || r == IgnoreNode.MatchResult.NOT_IGNORED) {
+                return r;
+            }
+            int idx = path.indexOf('/');
+            while (idx >= 0) {
+                IgnoreNode.MatchResult dr =
+                        node.isIgnored(path.substring(0, idx), true);
+                if (dr == IgnoreNode.MatchResult.IGNORED) {
+                    return IgnoreNode.MatchResult.IGNORED;
+                }
+                idx = path.indexOf('/', idx + 1);
+            }
+            return null;
+        }
     }
 
     /**
@@ -505,6 +651,21 @@ public final class GitService implements Closeable {
                     }
                     Path file = workDir.resolve(path);
                     if (!Files.isRegularFile(file)) {
+                        continue;
+                    }
+                    // Oversized files can't be scrubbed in memory — commit
+                    // them verbatim (same as binary content) but warn once.
+                    long size = -1;
+                    try {
+                        size = Files.size(file);
+                    } catch (IOException ignored) {
+                    }
+                    if (size > SCRUB_MAX_FILE_BYTES) {
+                        if (oversizedScrubWarnings.add(path)) {
+                            log.warn(path + " exceeds the secret-scrub size"
+                                    + " limit (32 MB) — committing it"
+                                    + " unscrubbed. Review or exclude it.");
+                        }
                         continue;
                     }
                     byte[] original;
@@ -764,10 +925,10 @@ public final class GitService implements Closeable {
                 } catch (IOException ignored) {
                 }
             }
-            // Large files that scrubbing can't touch are summarized without
-            // reading them at all — git status already proved they changed,
-            // and the old==new check can only differ via redaction anyway.
-            if (worktreeSize > DIFF_MAX_BYTES && !scrubEligible) {
+            // Anything over the diff cap is summarized without reading —
+            // git status already proved it changed, and even scrub-eligible
+            // giants aren't worth a multi-MB read + scrub + hash per call.
+            if (worktreeSize > DIFF_MAX_BYTES) {
                 diffs.add(new FileDiff(path, kind, -1, -1, false));
                 continue;
             }
@@ -991,12 +1152,25 @@ public final class GitService implements Closeable {
      * callers fall back to local refs.
      */
     public boolean fetchRemote(List<String> branches) {
+        return fetchRemote(branches, null);
+    }
+
+    /**
+     * As {@link #fetchRemote(List)} but with an optional credentials
+     * provider — private repos reject anonymous fetches, leaving dashboard
+     * tips permanently stale without it.
+     */
+    public boolean fetchRemote(List<String> branches,
+                               org.eclipse.jgit.transport.CredentialsProvider credentials) {
         try {
             Repository repo = git.getRepository();
             if (repo.getConfig().getString("remote", "origin", "url") == null) {
                 return false;
             }
             var fetch = git.fetch().setRemote("origin");
+            if (credentials != null) {
+                fetch.setCredentialsProvider(credentials);
+            }
             if (branches != null && !branches.isEmpty()) {
                 List<RefSpec> specs = new ArrayList<>();
                 for (String b : branches) {
@@ -1015,7 +1189,7 @@ public final class GitService implements Closeable {
 
     /** Fetches every configured refspec (legacy behavior). */
     public boolean fetchRemote() {
-        return fetchRemote(null);
+        return fetchRemote(null, null);
     }
 
     /**
@@ -1138,10 +1312,21 @@ public final class GitService implements Closeable {
             for (String path : st.getModified()) {
                 DirCacheEntry entry = dc.getEntry(path);
                 Path file = workDir.resolve(path);
-                if (entry == null || !Files.isRegularFile(file)) {
+                // Non-scrub-eligible files can't differ by redaction alone —
+                // and scrub-eligible giants can't be verified cheaply, so
+                // both count as genuinely dirty without a full read.
+                if (entry == null || !Files.isRegularFile(file)
+                        || !scrubber.appliesTo(path)) {
                     return false;
                 }
-                byte[] scrubbed = scrubber.scrub(path, Files.readAllBytes(file));
+                try {
+                    if (Files.size(file) > SCRUB_MAX_FILE_BYTES) {
+                        return false;
+                    }
+                } catch (IOException e) {
+                    return false;
+                }
+                byte[] scrubbed = scrubber.scrub(path, readWithRetry(file));
                 if (!entry.getObjectId().equals(
                         inserter.idFor(Constants.OBJ_BLOB, scrubbed))) {
                     return false;
@@ -1256,29 +1441,33 @@ public final class GitService implements Closeable {
      *               {@code null}/blank scans the whole worktree
      */
     public IgnoreReport ignoredPaths(String filter) throws IOException {
-        IgnoreNode node = loadIgnoreNode();
+        IgnoreScopes scopes = new IgnoreScopes();
         List<String> out = new ArrayList<>();
         String f = normalizeFilter(filter);
         if (f == null) {
-            collectIgnored(workDir, "", node, out);
+            collectIgnored(workDir, "", scopes, out);
         } else {
             Path target = workDir.resolve(f).normalize();
             if (!target.startsWith(workDir)) {
                 // traversal attempt — report nothing rather than scan outside
-                return new IgnoreReport(true, node != null, List.of());
+                return new IgnoreReport(true, scopes.anyRules(), List.of());
             }
-            if (node != null && isIgnoredAny(node, f)) {
-                out.add(f + (Files.isDirectory(target) ? "/" : ""));
-            } else if (Files.isDirectory(target)) {
-                collectIgnored(target, f, node, out);
+            boolean isDir = Files.isDirectory(target);
+            // Check both file- and dir-semantics: dir-only patterns like
+            // world*/ only match when the path is evaluated as a directory.
+            if (scopes.ignoredDeep(f, isDir) == IgnoreNode.MatchResult.IGNORED
+                    || scopes.ignoredDeep(f, true) == IgnoreNode.MatchResult.IGNORED) {
+                out.add(f + (isDir ? "/" : ""));
+            } else if (isDir) {
+                collectIgnored(target, f, scopes, out);
             }
         }
         out.sort(null);
-        return new IgnoreReport(true, node != null, out);
+        return new IgnoreReport(true, scopes.anyRules(), out);
     }
 
     /** Recursive scan; prunes (does not descend into) ignored directories. */
-    private void collectIgnored(Path dir, String relPrefix, IgnoreNode node,
+    private void collectIgnored(Path dir, String relPrefix, IgnoreScopes scopes,
                                 List<String> out) throws IOException {
         try (java.util.stream.Stream<Path> stream = Files.list(dir)) {
             for (Path p : (Iterable<Path>) stream::iterator) {
@@ -1289,12 +1478,12 @@ public final class GitService implements Closeable {
                 String rel = relPrefix.isEmpty() ? name : relPrefix + "/" + name;
                 boolean isDir = Files.isDirectory(p,
                         java.nio.file.LinkOption.NOFOLLOW_LINKS);
-                if (node != null && isIgnored(node, rel, isDir)) {
+                if (scopes.ignoredDeep(rel, isDir) == IgnoreNode.MatchResult.IGNORED) {
                     out.add(rel + (isDir ? "/" : ""));
                     continue; // everything beneath is ignored too
                 }
                 if (isDir) {
-                    collectIgnored(p, rel, node, out);
+                    collectIgnored(p, rel, scopes, out);
                 }
             }
         }
@@ -1313,12 +1502,6 @@ public final class GitService implements Closeable {
             f = f.substring(0, f.length() - 1);
         }
         return f.isEmpty() || f.equals(".") ? null : f;
-    }
-
-    /** Like {@link #isIgnored} but also matches dir-only patterns on the path itself. */
-    private static boolean isIgnoredAny(IgnoreNode node, String path) {
-        return isIgnored(node, path)
-                || node.isIgnored(path, true) == IgnoreNode.MatchResult.IGNORED;
     }
 
     /**

@@ -148,13 +148,13 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
                         : m().t("command.last-backup", "result", describe(last, m())));
             }
             case RELOAD -> {
-                try {
-                    plugin.reloadCore();
-                    reply(sender, m().t("command.reloaded"));
-                } catch (Exception e) {
-                    reply(sender, m().t("command.reload-failed", "error",
-                            e.getMessage() != null ? e.getMessage() : "unknown"));
-                }
+                // Async: core.close() can block ~15s on an in-flight
+                // backup — never on the Netty event loop.
+                plugin.reloadCoreAsync().whenComplete((v, err) -> reply(sender,
+                        err == null ? m().t("command.reloaded")
+                                : m().t("command.reload-failed", "error",
+                                        err.getMessage() != null
+                                                ? err.getMessage() : "unknown")));
             }
             case TREE_HELP -> {
                 msg(sender, m().t("help.tree"));

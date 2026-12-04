@@ -30,6 +30,8 @@ import org.slf4j.Logger;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Velocity proxy adapter for McGit. Velocity proxies own no worlds, so no
@@ -42,7 +44,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.3.11",
+        version = "0.3.12",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -63,6 +65,7 @@ public final class McGitVelocityPlugin {
     private volatile String activeLocale = LanguageManager.DEFAULT_LOCALE;
     private McGitVelocityCommand command;
     private final java.util.List<String> registeredAliases = new java.util.ArrayList<>();
+    private final AtomicBoolean reloadInProgress = new AtomicBoolean();
 
     @Inject
     public McGitVelocityPlugin(ProxyServer proxy, Logger logger,
@@ -214,10 +217,45 @@ public final class McGitVelocityPlugin {
         }
     }
 
-    void reloadCore() throws IOException {
-        if (core != null) {
-            core.close();
+    /**
+     * Async {@code /mcgit reload}: {@code core.close()} can block ~15s
+     * waiting for an in-flight backup — it must never run on a Netty event
+     * loop. The close is pure core (safe on any thread); the rebuild hops
+     * back onto the proxy scheduler because it touches the command manager.
+     * The returned future completes on the scheduler thread once live.
+     */
+    CompletableFuture<Void> reloadCoreAsync() {
+        if (!reloadInProgress.compareAndSet(false, true)) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("reload already in progress"));
         }
+        McGitCore old = core;
+        CompletableFuture<Void> result = new CompletableFuture<>();
+        CompletableFuture.runAsync(() -> {
+                    try {
+                        if (old != null) {
+                            old.close();
+                        }
+                    } catch (Throwable t) {
+                        logger.warn("Error while closing McGit core: {}", t.toString());
+                    }
+                })
+                .thenRun(() -> proxy.getScheduler().buildTask(this, () -> {
+                    try {
+                        rebuildCore();
+                        result.complete(null);
+                    } catch (Exception e) {
+                        logger.warn("McGit reload failed: {}", e.toString());
+                        result.completeExceptionally(e);
+                    } finally {
+                        reloadInProgress.set(false);
+                    }
+                }).schedule());
+        return result;
+    }
+
+    /** Scheduler-thread half of reload: new core + rescheduled hooks. */
+    private void rebuildCore() throws IOException {
         core = new McGitCore(serverRoot, dataDirectory.resolve("mcgit.yml"),
                 new VelocityLogger(logger));
         core.setEnvSupplier(() -> new EnvSnapshot(

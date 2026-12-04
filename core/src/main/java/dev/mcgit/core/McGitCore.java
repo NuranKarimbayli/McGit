@@ -527,7 +527,17 @@ public final class McGitCore implements Closeable {
                             }
                         }
                     }
-                    git.fetchRemote(wanted);
+                    // Private repos reject anonymous fetches — reuse the
+                    // push credentials when a token is configured, otherwise
+                    // dashboard tips stay stale forever.
+                    String token = cfg != null ? resolveToken(cfg) : null;
+                    org.eclipse.jgit.transport.CredentialsProvider creds =
+                            token != null
+                                    ? new org.eclipse.jgit.transport
+                                            .UsernamePasswordCredentialsProvider(
+                                            cfg.credentialUsername, token)
+                                    : null;
+                    git.fetchRemote(wanted, creds);
 
                     java.util.List<DashboardNode> nodes = new java.util.ArrayList<>();
                     if (localBranch != null) {

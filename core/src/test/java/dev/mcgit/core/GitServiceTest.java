@@ -1071,6 +1071,101 @@ class GitServiceTest {
         git.close();
     }
 
+    // ---- deep ignore evaluation (info/exclude + nested .gitignore) ----
+
+    /**
+     * Files tracked before an ignore rule existed must leave the index when
+     * the rule comes from {@code .git/info/exclude} or a nested
+     * {@code .gitignore} — previously only the root {@code .gitignore} was
+     * consulted and they stayed tracked (and pushed) forever.
+     */
+    @Test
+    void untracksFilesIgnoredByInfoExcludeAndNestedGitignore() throws Exception {
+        Files.createDirectories(workDir.resolve("cache"));
+        Files.writeString(workDir.resolve("cache/data.txt"), "x\n");
+        Files.createDirectories(workDir.resolve("plugins/Foo"));
+        Files.writeString(workDir.resolve("plugins/Foo/debug.log"), "x\n");
+        Files.writeString(workDir.resolve("keep.txt"), "k\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        git.commitAll("init", "A", "a@a", null); // no ignore rules yet
+
+        // Ignore rules appear AFTER the files were committed.
+        Files.createDirectories(workDir.resolve(".git/info"));
+        Files.writeString(workDir.resolve(".git/info/exclude"), "cache/\n");
+        Files.writeString(workDir.resolve("plugins/Foo/.gitignore"), "*.log\n");
+        Files.writeString(workDir.resolve("keep.txt"), "k2\n"); // give commitAll work
+
+        git.commitAll("second", "A", "a@a", null);
+
+        try (Git check = Git.open(workDir.toFile())) {
+            Repository repo = check.getRepository();
+            assertNull(TreeWalk.forPath(repo, "cache/data.txt",
+                    repo.resolve("HEAD^{tree}")),
+                    "info/exclude-ignored file must be untracked");
+            assertNull(TreeWalk.forPath(repo, "plugins/Foo/debug.log",
+                    repo.resolve("HEAD^{tree}")),
+                    "nested-.gitignore-ignored file must be untracked");
+            assertNotNull(TreeWalk.forPath(repo, "keep.txt",
+                    repo.resolve("HEAD^{tree}")),
+                    "unignored file must stay tracked");
+            // Files stay on disk — untracking is index-only.
+            assertTrue(Files.isRegularFile(workDir.resolve("cache/data.txt")));
+        } finally {
+            git.close();
+        }
+    }
+
+    @Test
+    void ignoredPathsSeesNestedGitignoreAndInfoExclude() throws Exception {
+        Files.createDirectories(workDir.resolve("plugins/Foo"));
+        Files.writeString(workDir.resolve("plugins/Foo/debug.log"), "x\n");
+        Files.createDirectories(workDir.resolve("cache"));
+        Files.writeString(workDir.resolve("cache/data.bin"), "x\n");
+        Files.writeString(workDir.resolve("plugins/Foo/.gitignore"), "*.log\n");
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+
+        // info/exclude can only be written once .git exists.
+        Files.createDirectories(workDir.resolve(".git/info"));
+        Files.writeString(workDir.resolve(".git/info/exclude"), "cache/\n");
+
+        IgnoreReport r = git.ignoredPaths(null);
+        assertTrue(r.entries().contains("plugins/Foo/debug.log"),
+                "nested .gitignore rule must be honored: " + r.entries());
+        assertTrue(r.entries().contains("cache/"),
+                "info/exclude dir rule must be honored: " + r.entries());
+        git.close();
+    }
+
+    @Test
+    void openAbortsLeftoverMergeState() throws Exception {
+        Files.writeString(workDir.resolve("a.txt"), "a\n");
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        git.commitAll("init", "A", "a@a", null);
+        git.close();
+
+        // Simulate an interrupted push-recovery merge.
+        Path gitDir = workDir.resolve(".git");
+        Files.writeString(gitDir.resolve("MERGE_HEAD"), "deadbeef\n");
+        Files.writeString(gitDir.resolve("MERGE_MSG"), "merge\n");
+
+        GitService git2 = new GitService(workDir, QUIET);
+        git2.open(false, null);
+        assertFalse(Files.exists(gitDir.resolve("MERGE_HEAD")),
+                "leftover merge state must be aborted on open");
+        assertFalse(Files.exists(gitDir.resolve("MERGE_MSG")));
+        // Repo must still be usable.
+        assertEquals(GitService.CommitOutcome.NOTHING_TO_COMMIT,
+                git2.commitAll("noop", "A", "a@a", null).outcome());
+        git2.close();
+    }
+
     // ---- credential redaction (repo.url may embed a PAT) ----
 
     @Test

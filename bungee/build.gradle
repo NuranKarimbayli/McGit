@@ -34,6 +34,9 @@ shadowJar {
     relocate 'com.googlecode.javaewah', 'dev.mcgit.libs.javaewah'
     relocate 'org.apache.hc', 'dev.mcgit.libs.http'
     relocate 'org.apache.commons.codec', 'dev.mcgit.libs.commonscodec'
+    relocate 'org.apache.sshd', 'dev.mcgit.libs.sshd'
+    relocate 'org.apache.commons.logging', 'dev.mcgit.libs.jcl'
+    relocate 'net.i2p.crypto', 'dev.mcgit.libs.eddsa'
     relocate 'org.slf4j', 'dev.mcgit.libs.slf4j'
 
     mergeServiceFiles()

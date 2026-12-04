@@ -73,6 +73,14 @@ public final class DiscordNotifier implements BackupListener, Closeable {
             DiscordConfig c = config;
             log.info("Discord notifications " + (isEffectivelyEnabled(c) ? "enabled" : "disabled")
                     + " (webhook=" + (isEffectivelyEnabled(c) ? "configured" : "not set") + ")");
+            // discord.yml lives inside the backed-up worktree — a literal
+            // webhook URL is a bearer credential that RAW mode commits
+            // verbatim. Warn so users prefer the ${ENV_VAR} form.
+            if (c != null && c.enabled && isLiteralWebhookUrl(c.webhookUrl)) {
+                log.warn("discord.yml uses a literal webhook URL — this file"
+                        + " is committed to your repo and the URL lets anyone"
+                        + " post to the channel. Prefer the ${ENV_VAR} form.");
+            }
         } catch (Exception e) {
             log.warn("Failed to load discord.yml (" + e.getMessage()
                     + ") — Discord notifications disabled until next reload.");
@@ -82,6 +90,16 @@ public final class DiscordNotifier implements BackupListener, Closeable {
 
     private static boolean isEffectivelyEnabled(DiscordConfig c) {
         return c != null && c.enabled && !resolveWebhookUrl(c.webhookUrl).isBlank();
+    }
+
+    /** True when {@code raw} is a literal http(s) URL rather than {@code ${ENV_VAR}}. */
+    private static boolean isLiteralWebhookUrl(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String s = raw.trim();
+        return (s.startsWith("https://") || s.startsWith("http://"))
+                && !ENV_REF.matcher(s).matches();
     }
 
     /** Resolves {@code ${ENV_VAR}} references; literal URLs pass through. */

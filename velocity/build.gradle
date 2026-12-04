@@ -39,6 +39,9 @@ shadowJar {
     relocate 'com.googlecode.javaewah', 'dev.mcgit.libs.javaewah'
     relocate 'org.apache.hc', 'dev.mcgit.libs.http'
     relocate 'org.apache.commons.codec', 'dev.mcgit.libs.commonscodec'
+    relocate 'org.apache.sshd', 'dev.mcgit.libs.sshd'
+    relocate 'org.apache.commons.logging', 'dev.mcgit.libs.jcl'
+    relocate 'net.i2p.crypto', 'dev.mcgit.libs.eddsa'
     // org.slf4j is intentionally NOT relocated and NOT bundled: Velocity
     // injects org.slf4j.Logger via Guice — a relocated Logger type would never
     // match the binding ("No implementation for Logger was bound"). Velocity

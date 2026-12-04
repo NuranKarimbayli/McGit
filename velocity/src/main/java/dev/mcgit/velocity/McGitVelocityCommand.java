@@ -152,13 +152,14 @@ final class McGitVelocityCommand implements SimpleCommand {
                         : m().t("command.last-backup", "result", describe(last, m())));
             }
             case RELOAD -> {
-                try {
-                    plugin.reloadCore();
-                    tell(source, m().t("command.reloaded"));
-                } catch (Exception e) {
-                    tell(source, m().t("command.reload-failed", "error",
-                            e.getMessage() != null ? e.getMessage() : "unknown"));
-                }
+                // Async: core.close() can block ~15s on an in-flight
+                // backup — never on the Netty event loop. CommandSource
+                // is safe to message from the completion thread.
+                plugin.reloadCoreAsync().whenComplete((v, err) -> tell(source,
+                        err == null ? m().t("command.reloaded")
+                                : m().t("command.reload-failed", "error",
+                                        err.getMessage() != null
+                                                ? err.getMessage() : "unknown")));
             }
             case TREE_HELP -> {
                 tell(source, m().t("help.tree"));
