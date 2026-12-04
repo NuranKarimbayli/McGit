@@ -262,10 +262,13 @@ public final class DiscordNotifier implements BackupListener, Closeable {
         for (Map.Entry<String, String> e : ctx.entrySet()) {
             out = out.replace("{" + e.getKey() + "}", e.getValue());
         }
-        if (scrubber != null && scrubber.isActive()) {
+        // Free-text scrubbing + URL credential stripping run in BOTH modes —
+        // Discord is a third party, so outbound embeds get defense-in-depth
+        // even when file contents are committed verbatim (RAW).
+        if (scrubber != null) {
             out = scrubber.scrubFreeText(out);
         }
-        return out;
+        return GitService.redactSecrets(out);
     }
 
     static String formatDuration(long ms) {

@@ -169,6 +169,43 @@ class DiscordNotifierTest {
         }
     }
 
+    /**
+     * URL credentials must be stripped from outbound embeds even when
+     * secrets.mode is RAW — Discord is a third party, so the payload gets
+     * defense-in-depth scrubbing regardless of the file-commit mode.
+     */
+    @Test
+    void payloadStripsUrlCredentialsEvenInRawMode() throws Exception {
+        Path cfgFile = dir.resolve("mcgit.yml");
+        Files.writeString(cfgFile, """
+                repo:
+                  url: "https://example.invalid/repo.git"
+                  auto-push: false
+                git:
+                  auto-push: false
+                secrets:
+                  mode: raw
+                """);
+        McGitCore core = new McGitCore(dir, cfgFile, QUIET);
+        core.start();
+        try {
+            DiscordNotifier n = notifier(cfgFile, core);
+            DiscordConfig cfg = DiscordConfig.defaults();
+            DiscordConfig.Embed embed = new DiscordConfig.Embed(
+                    "fail", "{error}", 0, "", "", "", false, java.util.List.of());
+            BackupResult r = BackupResult.of(BackupResult.Status.FAILED,
+                    "push failed: https://x-access-token:ghp_secret9@github.com/o/r.git")
+                    .withMeta(BackupTrigger.MANUAL, BackupStats.EMPTY, 10);
+
+            String json = n.buildPayload(cfg, embed, "", r);
+            assertFalse(json.contains("ghp_secret9"),
+                    "repo credentials must never reach Discord: " + json);
+            assertTrue(json.contains("github.com"), "host should survive: " + json);
+        } finally {
+            core.close();
+        }
+    }
+
     // ---- onResult gating (no HTTP — disabled/unconfigured must no-op) ----
 
     @Test

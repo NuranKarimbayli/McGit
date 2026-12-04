@@ -198,6 +198,10 @@ public final class McGitConfigLoader {
         b.tokenEnvVar(str(token, "env-var", "MCGIT_GITHUB_TOKEN"));
         b.tokenFile(str(token, "file", "token.local"));
 
+        Map<String, Object> restore = section(root, "restore");
+        // Clamp: negative would delete every restore dir after each run.
+        b.restoreMaxDirs(Math.max(0, intVal(restore, "max-dirs", 10)));
+
         return b.build();
     }
 
@@ -329,6 +333,9 @@ public final class McGitConfigLoader {
                   # Resolution order: env var first, then this file (gitignored, never committed).
                   env-var: "MCGIT_GITHUB_TOKEN"
                   file: "token.local"
+
+                # restore:
+                #   max-dirs: 10   # backups/restore-* dirs kept; oldest pruned (0 = keep all)
 
                 commands:
                   # Extra aliases for /mcgit — /git and /mg work out of the box.

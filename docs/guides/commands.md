@@ -6,8 +6,8 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 
 | Command | Permission | Description |
 | ------- | ---------- | ----------- |
-| `/mcgit backup [path]` | `mcgit.backup` | Commit pending changes now. With a path, commits only that file/directory. |
-| `/mcgit commit [-m] "message"` | `mcgit.backup` | Backup with a custom commit message (`-m "..."`, unquoted words, or a plain quoted string). Without `-m`, uses `git.commit-message`. |
+| `/mcgit backup [path] [--dry-run]` | `mcgit.backup` | Commit pending changes now. With a path (or several space-separated paths), commits only those files/directories. `--dry-run` previews what would change — files, line counts, masked secrets — without committing or pushing. |
+| `/mcgit commit [-m] "message" [--dry-run]` | `mcgit.backup` | Backup with a custom commit message (`-m "..."`, unquoted words, or a plain quoted string). Without `-m`, uses `git.commit-message`. `--dry-run` previews instead of committing. |
 | `/mcgit status` | `mcgit.status` | Show branch, HEAD, worktree state, remote, unpushed commits, last push time, and `.git` size. |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of pending changes — added/removed line counts per file, secrets masked. Touches nothing. |
 | `/mcgit ignores [path]` | `mcgit.ignores` | List paths ignored by `.gitignore`/`info/exclude`. Bare form shows all ignored paths; a path argument scopes the listing (or reports the path itself when ignored). Ignored dirs are collapsed to one `dir/` line. |
@@ -15,7 +15,7 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 | `/mcgit last` | `mcgit.status` | Show the most recent commit details. |
 | `/mcgit tag <name>` | `mcgit.tag` | Create a lightweight recovery-point tag on HEAD. |
 | `/mcgit tree tag <name>` / `/mcgit tree restore <ref>` | `mcgit.tag` / `mcgit.restore` | Grouped form of tag/restore. Bare `/mcgit tree` shows group help. |
-| `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit into `backups/restore-<timestamp>/` — never overwrites live files. |
+| `/mcgit restore <ref>` | `mcgit.restore` | Extract a tag/commit into `backups/restore-<timestamp>/` — never overwrites live files. Old restore dirs are pruned automatically (`restore.max-dirs` in `mcgit.yml`, default 10). |
 | `/mcgit doctor` | `mcgit.doctor` | Repository health audit (see [Repository doctor](doctor.md)). |
 | `/mcgit dashboard` | `mcgit.dashboard` | Multi-server status (see [Multi-server dashboard](dashboard.md)). |
 | `/mcgit lang [locale]` | `mcgit.lang` | Switch UI language — writes `language:` into `mcgit.yml` (or `secrets.local.yml` when it owns the key) and applies immediately, no reload needed. Bare `/mcgit lang` shows the active language and available `languages/*.yml` files. |

@@ -394,3 +394,36 @@ response with ready-to-paste SpigotMC texts:
 - `SecretsScrubber.scrubFreeText` intentionally ignores secrets.mode —
   documented as defense-in-depth for outbound text (commit messages,
   Discord embeds).
+
+## M14 additions (v0.3.14, production hardening)
+
+- `McGitCore.configWarnings()` → `ConfigWarning(key,arg,console)` records;
+  `ConfigWarnings.lines(warnings, Messages)` renders localized chat lines
+  (max 8 + overflow count). `start()` logs all warnings to console in
+  English; all three adapters append the localized lines after a
+  successful `/mcgit reload`. Checks: missing/bad-scheme/credentialed
+  `repo.url` (URLs pass through `GitService.redactSecrets` before display),
+  shared default branches (`main`/`master`/`default`), invalid branch
+  names (`GitService.isValidTagName`), missing `languages/<locale>.yml`,
+  `secrets.mode: raw`. Locale keys `config.warn.*` in all 4 language files.
+- `McGitCore.dryRun(paths)` → `DryRunReport` (repoExists/error/diffs/
+  redactedValues): read-only preview via `GitService.diffPreview` on the
+  git thread — never stages/commits/saves/pushes. `--dry-run` flag parsed
+  by `CommandRouter` for `backup`/`commit` only (`Route.dryRun`); adapters
+  render via `DryRunFormatter.lines` (reuses `diff.*` suffix keys).
+- `SecretsScrubber.redactionCount()`/`resetRedactionCount()` (AtomicInteger,
+  counts every masked value incl. PEM armor + bare-secret files).
+  `GitService.applyScrub`/`diffPreview` log counts when >0; dryRun reports
+  the delta. NOTE: `scrubLine`/`scrubFreeText` are intentionally
+  mode-INDEPENDENT (RAW mode still masks free text — defense in depth);
+  only file-level `scrub()` is gated by `appliesTo`/`isActive`.
+- `DiscordNotifier.render` now runs `scrubFreeText` unconditionally AND
+  `GitService.redactSecrets` on every outbound embed — webhook payloads
+  never carry URL credentials even in RAW mode.
+- `restore.max-dirs` (default 10, `restore:` section in mcgit.yml):
+  `McGitCore.pruneRestoreDirs` deletes oldest `backups/restore-*` dirs by
+  LAST-MODIFIED time (not name — pruned timestamp names get reused by
+  later restores, so lexical order lies). Runs on the git thread after a
+  successful `restore()`.
+- `GitService.restoreTo` skips any tree entry named `.git` (or under a
+  `.git/` dir) — a crafted tree can't plant repository metadata.

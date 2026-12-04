@@ -79,6 +79,9 @@ public final class SecretsScrubber {
 
     private final McGitConfig.SecretsMode mode;
     private final Pattern keyPattern;
+    /** Total secret values redacted across all scrub calls (diagnostics). */
+    private final java.util.concurrent.atomic.AtomicInteger redactions =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     public SecretsScrubber(McGitConfig config) {
         this.mode = config.secretsMode;
@@ -87,6 +90,16 @@ public final class SecretsScrubber {
 
     public boolean isActive() {
         return mode == McGitConfig.SecretsMode.STRICT;
+    }
+
+    /** Cumulative count of redacted secret values since the last reset. */
+    public int redactionCount() {
+        return redactions.get();
+    }
+
+    /** Resets {@link #redactionCount()} — call before a measured pass. */
+    public void resetRedactionCount() {
+        redactions.set(0);
     }
 
     /** Whether this repo-relative path is a candidate for scrubbing. */
@@ -145,7 +158,7 @@ public final class SecretsScrubber {
      * {@link #REDACTED}, preserving the BEGIN/END lines. Runs before the
      * line-based pass because armor contains no {@code key: value} syntax.
      */
-    private static String scrubPrivateKeyBlocks(String text) {
+    private String scrubPrivateKeyBlocks(String text) {
         Matcher m = PEM_PRIVATE_KEY.matcher(text);
         if (!m.find()) {
             return text;
@@ -157,6 +170,7 @@ public final class SecretsScrubber {
             sb.append(m.group(1)).append('\n').append(REDACTED).append('\n')
                     .append(m.group(3));
             pos = m.end();
+            redactions.incrementAndGet();
         } while (m.find());
         sb.append(text, pos, text.length());
         return sb.toString();
@@ -200,6 +214,7 @@ public final class SecretsScrubber {
         // whose whole content is one credential gets fully redacted — there
         // is no key name for the line-based pass to match.
         if (!changed && isBareSecret(repoRelativePath, working)) {
+            redactions.incrementAndGet();
             return (REDACTED + "\n").getBytes(StandardCharsets.UTF_8);
         }
 
@@ -287,6 +302,7 @@ public final class SecretsScrubber {
         String replacement = (quote == '"' || quote == '\'')
                 ? quote + REDACTED + quote
                 : REDACTED;
+        redactions.incrementAndGet();
         return line.substring(0, tokenStart) + replacement + line.substring(tokenEnd);
     }
 

@@ -2,7 +2,9 @@ package dev.mcgit.bungee;
 
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
+import dev.mcgit.core.ConfigWarnings;
 import dev.mcgit.core.DoctorFormatter;
+import dev.mcgit.core.DryRunFormatter;
 import dev.mcgit.core.GitService;
 import dev.mcgit.core.IgnoresFormatter;
 import dev.mcgit.core.CommandHelp;
@@ -71,8 +73,8 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> msg(sender, line));
-            case BACKUP -> startBackup(sender, null, route.arg());
-            case COMMIT -> startBackup(sender, route.message(), null);
+            case BACKUP -> startBackup(sender, null, route.arg(), route.dryRun());
+            case COMMIT -> startBackup(sender, route.message(), null, route.dryRun());
             case COMMIT_USAGE -> msg(sender, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
             case DIFF -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
@@ -150,11 +152,22 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
             case RELOAD -> {
                 // Async: core.close() can block ~15s on an in-flight
                 // backup — never on the Netty event loop.
-                plugin.reloadCoreAsync().whenComplete((v, err) -> reply(sender,
-                        err == null ? m().t("command.reloaded")
-                                : m().t("command.reload-failed", "error",
-                                        err.getMessage() != null
-                                                ? err.getMessage() : "unknown")));
+                plugin.reloadCoreAsync().whenComplete((v, err) -> {
+                    if (err == null) {
+                        reply(sender, m().t("command.reloaded"));
+                        McGitCore nc = plugin.core();
+                        if (nc != null) {
+                            for (String line : ConfigWarnings.lines(
+                                    nc.configWarnings(), m())) {
+                                reply(sender, line);
+                            }
+                        }
+                    } else {
+                        reply(sender, m().t("command.reload-failed", "error",
+                                err.getMessage() != null
+                                        ? err.getMessage() : "unknown"));
+                    }
+                });
             }
             case TREE_HELP -> {
                 msg(sender, m().t("help.tree"));
@@ -166,9 +179,17 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
     }
 
     /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
-    private void startBackup(CommandSender sender, String message, String path) {
-        msg(sender, m().t("command.starting-backup"));
+    private void startBackup(CommandSender sender, String message, String path,
+                             boolean dryRun) {
         McGitCore core = plugin.core();
+        if (dryRun) {
+            msg(sender, m().t("command.dry-run"));
+            core.dryRun(path == null || path.isBlank() ? null : java.util.List.of(path))
+                    .thenAccept(report -> reply(sender,
+                            String.join("\n", DryRunFormatter.lines(report, m()))));
+            return;
+        }
+        msg(sender, m().t("command.starting-backup"));
         CompletableFuture<BackupResult> future = core.backupNow(
                 dev.mcgit.core.BackupTrigger.MANUAL, message,
                 path == null || path.isBlank() ? null : java.util.List.of(path));

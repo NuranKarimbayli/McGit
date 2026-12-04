@@ -91,6 +91,13 @@ token:
   env-var: "MCGIT_GITHUB_TOKEN"
   file: "token.local"
 
+restore:
+  # /mcgit restore extracts old trees into backups/restore-<timestamp>/.
+  # This caps how many of those directories are kept — the oldest are
+  # deleted after each restore. 0 disables pruning (not recommended on
+  # busy servers; restore output can be large).
+  max-dirs: 10
+
 commands:
   # Extra aliases for /mcgit — /git and /mg work out of the box.
   # Replace the whole list to customize ([] disables all aliases;

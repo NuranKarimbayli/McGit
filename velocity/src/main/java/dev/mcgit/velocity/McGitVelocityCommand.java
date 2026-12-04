@@ -5,7 +5,9 @@ import com.velocitypowered.api.command.SimpleCommand;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.CommitInfo;
+import dev.mcgit.core.ConfigWarnings;
 import dev.mcgit.core.DoctorFormatter;
+import dev.mcgit.core.DryRunFormatter;
 import dev.mcgit.core.CommandHelp;
 import dev.mcgit.core.DashboardFormatter;
 import dev.mcgit.core.CommandRouter;
@@ -75,8 +77,8 @@ final class McGitVelocityCommand implements SimpleCommand {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> tell(source, line));
-            case BACKUP -> startBackup(source, null, route.arg());
-            case COMMIT -> startBackup(source, route.message(), null);
+            case BACKUP -> startBackup(source, null, route.arg(), route.dryRun());
+            case COMMIT -> startBackup(source, route.message(), null, route.dryRun());
             case COMMIT_USAGE -> tell(source, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> tell(source, describe(info, m())));
             case DIFF -> core.diff().thenAccept(diffs -> tell(source, describeDiff(diffs, m())));
@@ -155,11 +157,22 @@ final class McGitVelocityCommand implements SimpleCommand {
                 // Async: core.close() can block ~15s on an in-flight
                 // backup — never on the Netty event loop. CommandSource
                 // is safe to message from the completion thread.
-                plugin.reloadCoreAsync().whenComplete((v, err) -> tell(source,
-                        err == null ? m().t("command.reloaded")
-                                : m().t("command.reload-failed", "error",
-                                        err.getMessage() != null
-                                                ? err.getMessage() : "unknown")));
+                plugin.reloadCoreAsync().whenComplete((v, err) -> {
+                    if (err == null) {
+                        tell(source, m().t("command.reloaded"));
+                        McGitCore nc = plugin.core();
+                        if (nc != null) {
+                            for (String line : ConfigWarnings.lines(
+                                    nc.configWarnings(), m())) {
+                                tell(source, line);
+                            }
+                        }
+                    } else {
+                        tell(source, m().t("command.reload-failed", "error",
+                                err.getMessage() != null
+                                        ? err.getMessage() : "unknown"));
+                    }
+                });
             }
             case TREE_HELP -> {
                 tell(source, m().t("help.tree"));
@@ -171,9 +184,17 @@ final class McGitVelocityCommand implements SimpleCommand {
     }
 
     /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
-    private void startBackup(CommandSource source, String message, String path) {
-        tell(source, m().t("command.starting-backup"));
+    private void startBackup(CommandSource source, String message, String path,
+                             boolean dryRun) {
         McGitCore core = plugin.core();
+        if (dryRun) {
+            tell(source, m().t("command.dry-run"));
+            core.dryRun(path == null || path.isBlank() ? null : List.of(path))
+                    .thenAccept(report -> tell(source,
+                            String.join("\n", DryRunFormatter.lines(report, m()))));
+            return;
+        }
+        tell(source, m().t("command.starting-backup"));
         CompletableFuture<BackupResult> future = core.backupNow(
                 BackupTrigger.MANUAL, message,
                 path == null || path.isBlank() ? null : List.of(path));

@@ -497,4 +497,166 @@ class McGitCoreTest {
         assertTrue(Files.isDirectory(r2.dir()));
         core.close();
     }
+
+    // ---- config warnings (startup/reload validation) ----
+
+    @Test
+    void configWarningsFlagsMissingRepoUrl() throws Exception {
+        McGitCore core = startedCore(writeConfigNoRepoUrl());
+        List<McGitCore.ConfigWarning> ws = core.configWarnings();
+        assertTrue(ws.stream().anyMatch(w -> w.key().equals("missing-url")),
+                "expected missing-url warning: " + ws);
+        core.close();
+    }
+
+    @Test
+    void configWarningsFlagsRawSecretsMode() throws Exception {
+        McGitCore core = startedCore(writeConfig("secrets:\n  mode: raw\n"));
+        List<McGitCore.ConfigWarning> ws = core.configWarnings();
+        assertTrue(ws.stream().anyMatch(w -> w.key().equals("raw-mode")),
+                "expected raw-mode warning: " + ws);
+        core.close();
+    }
+
+    @Test
+    void configWarningsFlagsSharedDefaultBranch() throws Exception {
+        Path cfg = serverRoot.resolve("plugins/McGit/mcgit.yml");
+        Files.createDirectories(cfg.getParent());
+        Files.writeString(cfg, """
+                repo:
+                  url: "https://example.invalid/repo.git"
+                  branch: "main"
+                git:
+                  auto-push: false
+                """);
+        McGitCore core = startedCore(cfg);
+        List<McGitCore.ConfigWarning> ws = core.configWarnings();
+        assertTrue(ws.stream().anyMatch(w -> w.key().equals("generic-branch")),
+                "expected generic-branch warning: " + ws);
+        core.close();
+    }
+
+    @Test
+    void configWarningsCleanForSaneConfig() throws Exception {
+        Path cfg = serverRoot.resolve("plugins/McGit/mcgit.yml");
+        Files.createDirectories(cfg.getParent());
+        Files.writeString(cfg, """
+                repo:
+                  url: "https://example.invalid/repo.git"
+                  branch: "servers/lobby"
+                git:
+                  auto-push: false
+                """);
+        McGitCore core = startedCore(cfg);
+        assertTrue(core.configWarnings().isEmpty(),
+                "sane config must not warn: " + core.configWarnings());
+        core.close();
+    }
+
+    // ---- /mcgit backup --dry-run ----
+
+    @Test
+    void dryRunReportsNoRepoBeforeFirstBackup() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        McGitCore.DryRunReport r = core.dryRun(null).get(10, TimeUnit.SECONDS);
+        assertFalse(r.repoExists());
+        core.close();
+    }
+
+    @Test
+    void dryRunShowsPendingChangesWithoutCommitting() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        Files.writeString(serverRoot.resolve("server.properties"),
+                "server-port=25566\nmotd=hi\n");
+        McGitCore.DryRunReport r = core.dryRun(null).get(10, TimeUnit.SECONDS);
+        assertNull(r.error());
+        assertTrue(r.diffs().stream()
+                        .anyMatch(d -> d.path().equals("server.properties")),
+                "dry run must list the pending change: " + r.diffs());
+
+        // Read-only: history still has exactly the one real commit.
+        assertEquals(1, core.log(10).get(5, TimeUnit.SECONDS).size(),
+                "dry run must not create a commit");
+        core.close();
+    }
+
+    @Test
+    void dryRunCountsMaskedSecretValues() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        Files.createDirectories(serverRoot.resolve("plugins/Essentials"));
+        Files.writeString(serverRoot.resolve("plugins/Essentials/config.yml"),
+                "motd: hi\npassword: hunter2\n");
+        McGitCore.DryRunReport r = core.dryRun(null).get(10, TimeUnit.SECONDS);
+        assertTrue(r.redactedValues() >= 1,
+                "expected masked secrets in preview, got " + r.redactedValues());
+        core.close();
+    }
+
+    @Test
+    void dryRunHonorsPathScope() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedScopedTree();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        Files.writeString(serverRoot.resolve("plugins/Essentials/config.yml"),
+                "nickname: \"&cMod\"\n");
+        Files.writeString(serverRoot.resolve("server.properties"),
+                "server-port=25566\n");
+
+        McGitCore.DryRunReport r = core.dryRun(List.of("plugins/Essentials"))
+                .get(10, TimeUnit.SECONDS);
+        assertNull(r.error());
+        assertTrue(r.diffs().stream()
+                        .allMatch(d -> d.path().startsWith("plugins/Essentials")),
+                "scoped dry run must not list out-of-scope files: " + r.diffs());
+        assertFalse(r.diffs().isEmpty());
+        core.close();
+    }
+
+    @Test
+    void dryRunRejectsBadPathsLikeBackup() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        McGitCore.DryRunReport r = core.dryRun(List.of("../escape"))
+                .get(10, TimeUnit.SECONDS);
+        assertNotNull(r.error(), "traversal must be rejected like backupNow");
+        core.close();
+    }
+
+    // ---- restore.* retention ----
+
+    @Test
+    void restorePrunesOldestDirsBeyondMaxDirs() throws Exception {
+        McGitCore core = startedCore(writeConfig("restore:\n  max-dirs: 1\n"));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        var r1 = core.restore("HEAD").get(10, TimeUnit.SECONDS);
+        var r2 = core.restore("HEAD").get(10, TimeUnit.SECONDS);
+        var r3 = core.restore("HEAD").get(10, TimeUnit.SECONDS);
+        assertTrue(r1.ok() && r2.ok() && r3.ok());
+
+        // Exactly `max-dirs` restore dirs may remain, and the newest
+        // restore's dir must be one of them. (A pruned timestamp name can
+        // legitimately be reused by a later restore, so don't assert on
+        // the old result paths themselves.)
+        List<String> remaining;
+        try (java.util.stream.Stream<Path> ls = Files.list(serverRoot.resolve("backups"))) {
+            remaining = ls.map(p -> p.getFileName().toString())
+                    .filter(n -> n.startsWith("restore-")).sorted().toList();
+        }
+        assertEquals(1, remaining.size(),
+                "max-dirs=1 must leave exactly one restore dir: " + remaining);
+        assertEquals(r3.dir().getFileName().toString(), remaining.get(0),
+                "the surviving dir must be the newest restore's");
+        core.close();
+    }
 }

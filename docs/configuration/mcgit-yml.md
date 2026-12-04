@@ -113,3 +113,14 @@ update-check:
 ```
 
 Checks GitHub Releases asynchronously; permission `mcgit.update.notify`.
+
+## restore
+
+```yaml
+restore:
+  max-dirs: 10   # backups/restore-* dirs kept; oldest pruned after each restore. 0 disables.
+```
+
+## Startup & reload validation
+
+On startup and every `/mcgit reload`, McGit validates the loaded config and reports non-fatal problems — missing or unsupported `repo.url`, credentials embedded in the URL, shared default branch names (`main`/`master`/`default`), missing language files, and `secrets.mode: raw`. Warnings go to the console in English and, for `/mcgit reload`, as localized chat lines to the issuer. None of them stop the plugin — they exist so misconfigurations surface immediately instead of failing later at backup time.

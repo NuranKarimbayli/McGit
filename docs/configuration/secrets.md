@@ -21,7 +21,11 @@ token:
 
 With `secrets.mode: strict` (default), committed blobs have values of secret-looking keys redacted (`password: hunter2` → `password: ********`) **without touching the files on disk**. Detection covers common key names (`password`, `token`, `api-key`, `secret`, …) plus `secrets.extra-key-patterns`. `secrets.local.yml` itself is gitignored, so real secrets can live there safely.
 
-`/mcgit diff` applies the same scrubbing — previews never leak secrets either.
+`/mcgit diff` and `/mcgit backup --dry-run` apply the same scrubbing — previews never leak secrets either, and both report how many values were masked. Every commit also logs a `Secret scrubber redacted N value(s)` line to the console when masking occurred, so you can see at a glance when sensitive fields were caught.
+
+> **Git history is forever.** Scrubbing only rewrites what is committed *from now on*. Secrets committed before STRICT mode was enabled (or under `secrets.mode: raw`) remain readable in the repository's history forever — no amount of scrubbing removes them retroactively. If a credential ever reached a commit, **rotate it** and consider rewriting history (`git filter-repo`) or deleting and re-creating the repo.
+
+> **`secrets.mode: raw` is dangerous.** The plugin warns at startup and on every `/mcgit reload` when raw mode is active, because file contents — including anything a plugin wrote to disk — are committed verbatim. Only use it for private repositories you fully trust.
 
 ## config.template.yml
 

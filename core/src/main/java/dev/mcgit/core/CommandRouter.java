@@ -39,10 +39,15 @@ public final class CommandRouter {
      * @param message custom commit message for {@link Action#COMMIT}
      *                ({@code null} = use the configured template)
      * @param unknown the offending token for {@link Action#UNKNOWN}
+     * @param dryRun  {@code --dry-run} was passed to backup/commit — preview
+     *                changes without committing or pushing
      */
     public record Route(Action action, String sub, String arg,
-                        String message, String unknown) {
+                        String message, String unknown, boolean dryRun) {
     }
+
+    /** Flag accepted by {@code backup} and {@code commit} for a preview run. */
+    private static final String DRY_RUN_FLAG = "--dry-run";
 
     private CommandRouter() {
     }
@@ -50,47 +55,51 @@ public final class CommandRouter {
     /** Parses raw command arguments (everything after the command label). */
     public static Route parse(String[] args) {
         if (args == null || args.length == 0) {
-            return new Route(Action.HELP, "help", null, null, null);
+            return new Route(Action.HELP, "help", null, null, null, false);
         }
         String head = args[0].toLowerCase(Locale.ROOT);
 
         return switch (head) {
-            case "help" -> new Route(Action.HELP, "help", null, null, null);
-            case "backup" -> new Route(Action.BACKUP, "backup",
-                    args.length > 1 ? join(args, 1) : null, null, null);
+            case "help" -> new Route(Action.HELP, "help", null, null, null, false);
+            case "backup" -> {
+                boolean dry = hasFlag(args, DRY_RUN_FLAG);
+                String[] rest = stripFlag(args, DRY_RUN_FLAG);
+                yield new Route(Action.BACKUP, "backup",
+                        rest.length > 1 ? join(rest, 1) : null, null, null, dry);
+            }
             case "commit" -> parseCommit(args);
-            case "status" -> new Route(Action.STATUS, "status", null, null, null);
+            case "status" -> new Route(Action.STATUS, "status", null, null, null, false);
             case "log" -> new Route(Action.LOG, "log",
-                    args.length > 1 ? args[1] : null, null, null);
-            case "last" -> new Route(Action.LAST, "last", null, null, null);
-            case "diff" -> new Route(Action.DIFF, "diff", null, null, null);
+                    args.length > 1 ? args[1] : null, null, null, false);
+            case "last" -> new Route(Action.LAST, "last", null, null, null, false);
+            case "diff" -> new Route(Action.DIFF, "diff", null, null, null, false);
             case "ignores" -> new Route(Action.IGNORES, "ignores",
-                    args.length > 1 ? join(args, 1) : null, null, null);
-            case "doctor" -> new Route(Action.DOCTOR, "doctor", null, null, null);
-            case "dashboard" -> new Route(Action.DASHBOARD, "dashboard", null, null, null);
+                    args.length > 1 ? join(args, 1) : null, null, null, false);
+            case "doctor" -> new Route(Action.DOCTOR, "doctor", null, null, null, false);
+            case "dashboard" -> new Route(Action.DASHBOARD, "dashboard", null, null, null, false);
             case "lang" -> new Route(Action.LANG, "lang",
-                    args.length > 1 ? args[1] : null, null, null);
-            case "reload" -> new Route(Action.RELOAD, "reload", null, null, null);
+                    args.length > 1 ? args[1] : null, null, null, false);
+            case "reload" -> new Route(Action.RELOAD, "reload", null, null, null, false);
             case "tree" -> parseTree(args);
             case "tag" -> new Route(Action.TAG, "tag",
-                    args.length > 1 ? args[1] : null, null, null);
+                    args.length > 1 ? args[1] : null, null, null, false);
             case "restore" -> new Route(Action.RESTORE, "restore",
-                    args.length > 1 ? args[1] : null, null, null);
-            default -> new Route(Action.UNKNOWN, head, null, null, head);
+                    args.length > 1 ? args[1] : null, null, null, false);
+            default -> new Route(Action.UNKNOWN, head, null, null, head, false);
         };
     }
 
     private static Route parseTree(String[] args) {
         if (args.length < 2) {
-            return new Route(Action.TREE_HELP, "tree", null, null, null);
+            return new Route(Action.TREE_HELP, "tree", null, null, null, false);
         }
         String sub = args[1].toLowerCase(Locale.ROOT);
         return switch (sub) {
             case "tag" -> new Route(Action.TAG, "tag",
-                    args.length > 2 ? args[2] : null, null, null);
+                    args.length > 2 ? args[2] : null, null, null, false);
             case "restore" -> new Route(Action.RESTORE, "restore",
-                    args.length > 2 ? args[2] : null, null, null);
-            default -> new Route(Action.UNKNOWN, sub, null, null, sub);
+                    args.length > 2 ? args[2] : null, null, null, false);
+            default -> new Route(Action.UNKNOWN, sub, null, null, sub, false);
         };
     }
 
@@ -105,23 +114,45 @@ public final class CommandRouter {
      * tail is re-joined before quote stripping.
      */
     private static Route parseCommit(String[] args) {
-        if (args.length == 1) {
-            return new Route(Action.COMMIT, "commit", null, null, null);
+        boolean dry = hasFlag(args, DRY_RUN_FLAG);
+        String[] rest = stripFlag(args, DRY_RUN_FLAG);
+        if (rest.length == 1) {
+            return new Route(Action.COMMIT, "commit", null, null, null, dry);
         }
-        String tail = join(args, 1);
+        String tail = join(rest, 1);
         String message;
         if (tail.equals("-m") || tail.startsWith("-m ")) {
             message = tail.length() > 2 ? tail.substring(3).trim() : "";
         } else if (tail.startsWith("-")) {
-            return new Route(Action.COMMIT_USAGE, "commit", null, null, null);
+            return new Route(Action.COMMIT_USAGE, "commit", null, null, null, dry);
         } else {
             message = tail.trim();
         }
         message = unquote(message);
         if (message.isEmpty()) {
-            return new Route(Action.COMMIT_USAGE, "commit", null, null, null);
+            return new Route(Action.COMMIT_USAGE, "commit", null, null, null, dry);
         }
-        return new Route(Action.COMMIT, "commit", null, message, null);
+        return new Route(Action.COMMIT, "commit", null, message, null, dry);
+    }
+
+    private static boolean hasFlag(String[] args, String flag) {
+        for (String a : args) {
+            if (flag.equalsIgnoreCase(a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Returns {@code args} without any occurrence of {@code flag}. */
+    private static String[] stripFlag(String[] args, String flag) {
+        List<String> out = new ArrayList<>(args.length);
+        for (String a : args) {
+            if (!flag.equalsIgnoreCase(a)) {
+                out.add(a);
+            }
+        }
+        return out.toArray(new String[0]);
     }
 
     private static String join(String[] args, int from) {

@@ -198,6 +198,49 @@ class CommandRouterTest {
         assertEquals(List.of("ignores"), CommandRouter.suggest(new String[]{"ig"}));
     }
 
+    // ---- --dry-run flag ----
+
+    @Test
+    void dryRunFlagParsesOnBackup() {
+        CommandRouter.Route r = parse("backup", "--dry-run");
+        assertEquals(CommandRouter.Action.BACKUP, r.action());
+        assertTrue(r.dryRun());
+        assertNull(r.arg());
+
+        CommandRouter.Route scoped = parse("backup", "plugins/x", "--dry-run");
+        assertEquals(CommandRouter.Action.BACKUP, scoped.action());
+        assertTrue(scoped.dryRun());
+        assertEquals("plugins/x", scoped.arg());
+    }
+
+    @Test
+    void dryRunFlagParsesOnCommit() {
+        CommandRouter.Route r = parse("commit", "-m", "msg", "--dry-run");
+        assertEquals(CommandRouter.Action.COMMIT, r.action());
+        assertTrue(r.dryRun());
+        assertEquals("msg", r.message());
+
+        CommandRouter.Route bare = parse("commit", "--dry-run");
+        assertEquals(CommandRouter.Action.COMMIT, bare.action());
+        assertTrue(bare.dryRun());
+        assertNull(bare.message());
+    }
+
+    @Test
+    void dryRunFlagIsCaseInsensitiveAndStrippedFromPathArg() {
+        CommandRouter.Route r = parse("backup", "plugins/x", "--DRY-RUN");
+        assertTrue(r.dryRun());
+        assertEquals("plugins/x", r.arg(),
+                "the flag must not leak into the path argument");
+    }
+
+    @Test
+    void dryRunFlagIsMeaninglessElsewhere() {
+        assertFalse(parse("status").dryRun());
+        assertFalse(parse("diff").dryRun());
+        assertFalse(parse("commit", "--bogus").dryRun());
+    }
+
     @Test
     void permissionMappingCoversNewSubcommands() {
         assertEquals(McGitPermissions.BACKUP, McGitPermissions.requiredNode("commit"));

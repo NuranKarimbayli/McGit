@@ -83,6 +83,12 @@ public final class McGitConfig {
     public final String tokenEnvVar;
     public final String tokenFile;
 
+    /**
+     * Max {@code backups/restore-*} directories kept after each restore;
+     * oldest are pruned. 0 disables pruning.
+     */
+    public final int restoreMaxDirs;
+
     private McGitConfig(Builder b) {
         this.repoUrl = b.repoUrl;
         this.branch = b.branch;
@@ -114,6 +120,7 @@ public final class McGitConfig {
         this.extraIgnorePatterns = List.copyOf(b.extraIgnorePatterns);
         this.tokenEnvVar = b.tokenEnvVar;
         this.tokenFile = b.tokenFile;
+        this.restoreMaxDirs = b.restoreMaxDirs;
     }
 
     public static McGitConfig defaults() {
@@ -159,6 +166,7 @@ public final class McGitConfig {
         private final List<String> extraIgnorePatterns = new ArrayList<>();
         private String tokenEnvVar = "MCGIT_GITHUB_TOKEN";
         private String tokenFile = "token.local";
+        private int restoreMaxDirs = 10;
 
         public Builder repoUrl(String v) { this.repoUrl = v; return this; }
         public Builder branch(String v) { this.branch = v; return this; }
@@ -214,6 +222,7 @@ public final class McGitConfig {
         public Builder addIgnorePattern(String v) { this.extraIgnorePatterns.add(v); return this; }
         public Builder tokenEnvVar(String v) { this.tokenEnvVar = v; return this; }
         public Builder tokenFile(String v) { this.tokenFile = v; return this; }
+        public Builder restoreMaxDirs(int v) { this.restoreMaxDirs = v; return this; }
 
         public McGitConfig build() { return new McGitConfig(this); }
 

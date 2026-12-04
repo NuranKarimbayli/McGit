@@ -94,6 +94,21 @@ class SecretsScrubberTest {
     }
 
     @Test
+    void redactionCountTracksMaskedValues() {
+        SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
+        assertEquals(0, s.redactionCount());
+        s.scrubLine("password: hunter2");
+        s.scrubLine("token: abc123secret");
+        assertEquals(2, s.redactionCount());
+        s.resetRedactionCount();
+        assertEquals(0, s.redactionCount());
+        // File-level scrub() is mode-gated: RAW commits verbatim → no count.
+        SecretsScrubber raw = scrubber(McGitConfig.SecretsMode.RAW);
+        raw.scrub("bukkit.yml", "password: hunter2\n".getBytes());
+        assertEquals(0, raw.redactionCount());
+    }
+
+    @Test
     void binaryContentPassedThroughUntouched() {
         SecretsScrubber s = scrubber(McGitConfig.SecretsMode.STRICT);
         byte[] bin = new byte[]{'p', 'a', 's', 's', 0, 'w', 'o', 'r', 'd'};

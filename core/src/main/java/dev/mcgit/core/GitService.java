@@ -685,6 +685,8 @@ public final class GitService implements Closeable {
      */
     private void applyScrub(Repository repo, SecretsScrubber scrubber,
                             List<String> scope) throws IOException {
+        int redactionsBefore = scrubber.redactionCount();
+        int redactedFiles = 0;
         DirCache dc = repo.lockDirCache();
         try {
             boolean dirty = false;
@@ -743,6 +745,7 @@ public final class GitService implements Closeable {
                     ObjectId blobId = inserter.insert(Constants.OBJ_BLOB, scrubbed);
                     entry.setObjectId(blobId);
                     dirty = true;
+                    redactedFiles++;
                 }
                 if (dirty) {
                     inserter.flush();
@@ -756,6 +759,11 @@ public final class GitService implements Closeable {
             }
         } finally {
             dc.unlock();
+        }
+        int redacted = scrubber.redactionCount() - redactionsBefore;
+        if (redacted > 0) {
+            log.info("Secret scrubber redacted " + redacted + " value(s)"
+                    + " across " + redactedFiles + " file(s) for this commit");
         }
     }
 
@@ -931,6 +939,7 @@ public final class GitService implements Closeable {
         Repository repo = git.getRepository();
         Status st = git.status().call();
         ObjectId headTree = repo.resolve(Constants.HEAD + "^{tree}");
+        int redactionsBefore = scrubber != null ? scrubber.redactionCount() : 0;
 
         Map<String, ChangeKind> paths = new LinkedHashMap<>();
         for (String p : st.getAdded()) {
@@ -1011,6 +1020,12 @@ public final class GitService implements Closeable {
                 }
             }
             diffs.add(new FileDiff(path, kind, added, removed, binary));
+        }
+        int previewRedactions = scrubber != null
+                ? scrubber.redactionCount() - redactionsBefore : 0;
+        if (previewRedactions > 0) {
+            log.info("Diff preview masked " + previewRedactions
+                    + " secret value(s) — committed blobs are scrubbed the same way");
         }
         diffs.sort(Comparator.comparing(FileDiff::path));
         return diffs;
@@ -1177,7 +1192,14 @@ public final class GitService implements Closeable {
                     if (tw.getFileMode(0).getObjectType() != Constants.OBJ_BLOB) {
                         continue;
                     }
-                    Path out = normalized.resolve(tw.getPathString()).normalize();
+                    String rel = tw.getPathString();
+                    // Never materialize repository metadata into the restore
+                    // dir — a crafted tree could otherwise plant a .git.
+                    if (rel.equals(".git") || rel.startsWith(".git/")
+                            || rel.contains("/.git/") || rel.endsWith("/.git")) {
+                        continue;
+                    }
+                    Path out = normalized.resolve(rel).normalize();
                     if (!out.startsWith(normalized)) {
                         continue; // defensive: never write outside targetDir
                     }

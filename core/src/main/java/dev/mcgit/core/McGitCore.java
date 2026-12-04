@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
@@ -178,6 +179,9 @@ public final class McGitCore implements Closeable {
         this.started = true;
         logger.info("McGit core started (branch=" + config.branch
                 + ", secrets=" + config.secretsMode + ")");
+        for (ConfigWarning w : configWarnings()) {
+            logger.warn("Config warning: " + w.console());
+        }
     }
 
     public boolean isStarted() {
@@ -195,6 +199,184 @@ public final class McGitCore implements Closeable {
     /** Active secret scrubber — used by listeners that render git-derived text. */
     public SecretsScrubber secretsScrubber() {
         return scrubber;
+    }
+
+    /**
+     * A non-fatal configuration problem surfaced at startup/reload.
+     * {@code key} selects the localized message ({@code config.warn.<key>})
+     * with {@code arg} as its {@code {arg}} placeholder; {@code console} is
+     * the English log line.
+     */
+    public record ConfigWarning(String key, String arg, String console) {
+    }
+
+    /**
+     * Validates the loaded config and returns every non-fatal problem —
+     * missing/invalid {@code repo.url}, credentials embedded in the URL,
+     * generic or invalid branch names, missing language files, RAW secrets
+     * mode. Empty when the config looks sane. Called by {@link #start()}
+     * (covers startup AND reload) and by adapters to warn the reload issuer.
+     */
+    public List<ConfigWarning> configWarnings() {
+        List<ConfigWarning> out = new ArrayList<>();
+        McGitConfig cfg = config;
+        if (cfg == null) {
+            return out;
+        }
+        if (!cfg.hasRepoUrl()) {
+            out.add(new ConfigWarning("missing-url", "",
+                    "repo.url is not set — backups will fail until a remote is configured"));
+        } else {
+            String url = cfg.repoUrl.trim();
+            if (repoScheme(url) == null) {
+                String shown = GitService.redactSecrets(url).replaceAll("\\s+", " ");
+                out.add(new ConfigWarning("bad-scheme",
+                        shown.length() > 120 ? shown.substring(0, 120) + "…" : shown,
+                        "repo.url has an unsupported scheme (expected http(s)://,"
+                                + " git://, ssh:// or file://): " + shown));
+            } else {
+                int schemeEnd = url.indexOf("://");
+                if (schemeEnd > 0) {
+                    String authority = url.substring(schemeEnd + 3);
+                    int slash = authority.indexOf('/');
+                    if (slash >= 0) {
+                        authority = authority.substring(0, slash);
+                    }
+                    int at = authority.indexOf('@');
+                    if (at > 0) {
+                        out.add(new ConfigWarning("url-credentials", "",
+                                "repo.url contains embedded credentials — prefer the"
+                                        + " token env var or token file; the URL is stored"
+                                        + " in plaintext config"));
+                    }
+                }
+            }
+        }
+        String branch = cfg.branch == null ? "" : cfg.branch.trim();
+        String shownBranch = branch.isEmpty() ? "servers/default" : branch;
+        if (shownBranch.equals("main") || shownBranch.equals("master")
+                || shownBranch.equals("default") || shownBranch.equals("servers/default")) {
+            out.add(new ConfigWarning("generic-branch", shownBranch,
+                    "repo.branch '" + shownBranch + "' is a shared default — set a"
+                            + " per-server branch (e.g. servers/lobby) so multiple"
+                            + " servers on one repo don't collide"));
+        } else if (!GitService.isValidTagName(branch)) {
+            out.add(new ConfigWarning("bad-branch", shownBranch,
+                    "repo.branch '" + shownBranch + "' is not a valid git branch name"));
+        }
+        Path langDir = configFile.getParent() != null
+                ? configFile.getParent().resolve("languages") : null;
+        if (langDir != null && Files.isDirectory(langDir)) {
+            String loc = cfg.language == null ? "" : cfg.language.trim();
+            String code = LanguageManager.sanitize(loc);
+            if (!LanguageManager.DEFAULT_LOCALE.equals(code)
+                    && !Files.isRegularFile(langDir.resolve(code + ".yml"))) {
+                out.add(new ConfigWarning("bad-language", loc,
+                        "language '" + loc + "' has no matching languages/" + code
+                                + ".yml — falling back to en_us"));
+            }
+        }
+        if (cfg.secretsMode == McGitConfig.SecretsMode.RAW) {
+            out.add(new ConfigWarning("raw-mode", "",
+                    "secrets.mode is 'raw' — file contents are committed verbatim;"
+                            + " only safe for private repositories. Scrubbing cannot"
+                            + " retroactively clean secrets already in git history —"
+                            + " rotate anything that was ever exposed"));
+        }
+        return out;
+    }
+
+    /**
+     * Result of {@link #dryRun(List)} — what a backup WOULD commit, without
+     * touching the index, worktree, or remote.
+     */
+    public record DryRunReport(boolean repoExists, String error,
+                               List<GitService.FileDiff> diffs,
+                               int redactedValues) {
+        static DryRunReport noRepo() {
+            return new DryRunReport(false, null, List.of(), 0);
+        }
+
+        static DryRunReport failed(String error) {
+            return new DryRunReport(true, error, List.of(), 0);
+        }
+
+        static DryRunReport of(List<GitService.FileDiff> diffs, int redacted) {
+            return new DryRunReport(true, null, diffs, redacted);
+        }
+
+        public int filesChanged() {
+            return diffs.size();
+        }
+
+        public int addedLines() {
+            int n = 0;
+            for (GitService.FileDiff d : diffs) {
+                if (d.addedLines() > 0) {
+                    n += d.addedLines();
+                }
+            }
+            return n;
+        }
+
+        public int removedLines() {
+            int n = 0;
+            for (GitService.FileDiff d : diffs) {
+                if (d.removedLines() > 0) {
+                    n += d.removedLines();
+                }
+            }
+            return n;
+        }
+    }
+
+    /**
+     * Read-only preview of a backup: same status/diff/scrub pipeline as a
+     * real commit but never stages, commits, saves worlds, or pushes.
+     * {@code paths} follows the same scoping rules as
+     * {@link #backupNow(BackupTrigger, String, List)}.
+     */
+    public CompletableFuture<DryRunReport> dryRun(List<String> paths) {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(DryRunReport.noRepo());
+        }
+        List<String> scoped = null;
+        if (paths != null && !paths.isEmpty()) {
+            paths = expandSpacedPaths(paths);
+            String error = validateBackupPaths(paths);
+            if (error != null) {
+                return CompletableFuture.completedFuture(DryRunReport.failed(error));
+            }
+            scoped = paths.stream()
+                    .map(p -> p.trim().replace('\\', '/'))
+                    .map(p -> p.replaceAll("/+$", ""))
+                    .toList();
+        }
+        final List<String> scope = scoped;
+        try {
+            return submitGit(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return DryRunReport.noRepo();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    int before = scrubber != null ? scrubber.redactionCount() : 0;
+                    List<GitService.FileDiff> diffs =
+                            git.diffPreview(scrubber, scope);
+                    int redacted = scrubber != null
+                            ? scrubber.redactionCount() - before : 0;
+                    return DryRunReport.of(diffs, redacted);
+                } catch (Exception e) {
+                    logger.warn("Dry run failed: " + e.getMessage());
+                    return DryRunReport.failed(
+                            e.getMessage() != null ? e.getMessage() : "unknown");
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(
+                    DryRunReport.failed("core shutting down"));
+        }
     }
 
     public BackupResult lastResult() {
@@ -723,7 +905,11 @@ public final class McGitCore implements Closeable {
                     }
                     GitService git = gitService();
                     git.open(false, null);
-                    return git.restoreTo(ref, finalTarget);
+                    GitService.RestoreResult r = git.restoreTo(ref, finalTarget);
+                    if (r.ok()) {
+                        pruneRestoreDirs();
+                    }
+                    return r;
                 } catch (Exception e) {
                     logger.warn("Restore failed: " + e.getMessage());
                     return GitService.RestoreResult.fail(
@@ -762,6 +948,77 @@ public final class McGitCore implements Closeable {
             }
         }
         return parts.size() > 1 ? parts : paths;
+    }
+
+    /** Matches {@code restore-<yyyyMMdd>-<HHmmss>[-n]} dir names only. */
+    private static final java.util.regex.Pattern RESTORE_DIR =
+            java.util.regex.Pattern.compile("restore-\\d{8}-\\d{6}(-\\d+)?");
+
+    /**
+     * Deletes oldest {@code backups/restore-*} dirs beyond
+     * {@code restore.max-dirs} so restore output can't grow unboundedly.
+     * Ordered by last-modified time, NOT name: a pruned timestamp can be
+     * reused by a later restore (the name only needs to be unique at
+     * creation), which would make lexical order lie about age.
+     * Runs on the git thread right after a successful restore.
+     */
+    private void pruneRestoreDirs() {
+        McGitConfig cfg = config;
+        int keep = cfg != null ? cfg.restoreMaxDirs : 10;
+        if (keep <= 0) {
+            return;
+        }
+        Path backups = serverRoot.resolve("backups");
+        if (!Files.isDirectory(backups)) {
+            return;
+        }
+        record AgedDir(Path path, java.nio.file.attribute.FileTime mtime) { }
+        List<AgedDir> dirs = new ArrayList<>();
+        try (java.util.stream.Stream<Path> stream = Files.list(backups)) {
+            for (Path p : (Iterable<Path>) stream.filter(x -> Files.isDirectory(x)
+                    && RESTORE_DIR.matcher(x.getFileName().toString()).matches())::iterator) {
+                try {
+                    dirs.add(new AgedDir(p, Files.getLastModifiedTime(p)));
+                } catch (IOException e) {
+                    logger.debug("Restore prune stat failed: " + e.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            logger.debug("Restore prune scan failed: " + e.getMessage());
+            return;
+        }
+        if (dirs.size() <= keep) {
+            return;
+        }
+        // Oldest first; name as tie-break keeps ordering deterministic when
+        // two restores land in the same mtime tick.
+        dirs.sort(Comparator.comparing(AgedDir::mtime)
+                .thenComparing(d -> d.path().getFileName().toString()));
+        int deleted = 0;
+        for (int i = 0; i < dirs.size() - keep; i++) {
+            try {
+                deleteRecursively(dirs.get(i).path());
+                deleted++;
+            } catch (IOException e) {
+                logger.warn("Could not prune " + dirs.get(i).path().getFileName()
+                        + ": " + e.getMessage());
+            }
+        }
+        if (deleted > 0) {
+            logger.info("Pruned " + deleted + " old restore dir(s)"
+                    + " (restore.max-dirs=" + keep + ")");
+        }
+    }
+
+    private static void deleteRecursively(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (java.util.stream.Stream<Path> walk = Files.walk(dir)) {
+            for (Path p : (Iterable<Path>) walk.sorted(Comparator.reverseOrder())::iterator) {
+                Files.deleteIfExists(p);
+            }
+        }
     }
 
     /**
