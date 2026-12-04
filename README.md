@@ -109,6 +109,7 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 | `/mcgit log [n]` | `mcgit.status` | Last n commits (default 10, max 50) |
 | `/mcgit last` | `mcgit.status` | Result of the most recent backup |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of uncommitted changes |
+| `/mcgit ignores [path]` | `mcgit.ignores` | List paths ignored by `.gitignore` (optionally scoped to a path) |
 | `/mcgit doctor` | `mcgit.doctor` | Repo health: `.git` size, >50 MB files, unpushed commits |
 | `/mcgit dashboard` | `mcgit.dashboard` | Tip-commit status of every configured network node |
 | `/mcgit lang [locale]` | `mcgit.lang` | Switch UI language live — updates `mcgit.yml` and applies instantly |
@@ -246,6 +247,7 @@ your permissions plugin on proxies):
 | `mcgit.backup` | `/mcgit backup`, `/mcgit commit` |
 | `mcgit.status` | `/mcgit status`, `log`, `last` |
 | `mcgit.diff` | `/mcgit diff` |
+| `mcgit.ignores` | `/mcgit ignores` |
 | `mcgit.doctor` | `/mcgit doctor` |
 | `mcgit.dashboard` | `/mcgit dashboard` |
 | `mcgit.lang` | `/mcgit lang` |

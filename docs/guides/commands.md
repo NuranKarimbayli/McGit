@@ -10,6 +10,7 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 | `/mcgit commit [-m] "message"` | `mcgit.backup` | Backup with a custom commit message (`-m "..."`, unquoted words, or a plain quoted string). Without `-m`, uses `git.commit-message`. |
 | `/mcgit status` | `mcgit.status` | Show branch, HEAD, worktree state, remote, unpushed commits, last push time, and `.git` size. |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of pending changes — added/removed line counts per file, secrets masked. Touches nothing. |
+| `/mcgit ignores [path]` | `mcgit.ignores` | List paths ignored by `.gitignore`/`info/exclude`. Bare form shows all ignored paths; a path argument scopes the listing (or reports the path itself when ignored). Ignored dirs are collapsed to one `dir/` line. |
 | `/mcgit log [n]` | `mcgit.status` | Show the last `n` commits (default 10). |
 | `/mcgit last` | `mcgit.status` | Show the most recent commit details. |
 | `/mcgit tag <name>` | `mcgit.tag` | Create a lightweight recovery-point tag on HEAD. |
@@ -40,7 +41,7 @@ Completion is hierarchical — it only suggests valid next tokens at each depth:
 
 * `/mcgit <TAB>` → top-level subcommands (permission-filtered).
 * `/mcgit tree <TAB>` → only `tag` / `restore`.
-* `/mcgit backup <TAB>` → real directories/files under the server root (multi-level).
+* `/mcgit backup <TAB>` / `/mcgit ignores <TAB>` → real directories/files under the server root (multi-level).
 * `/mcgit lang <TAB>` → locales from `languages/*.yml`, scanned live (new custom files appear without restart).
 * Argument positions complete nothing.
 
@@ -52,6 +53,7 @@ Completion is hierarchical — it only suggests valid next tokens at each depth:
 | `mcgit.backup` | `backup`, `commit` |
 | `mcgit.status` | `status`, `log`, `last` |
 | `mcgit.diff` | `diff` |
+| `mcgit.ignores` | `ignores` |
 | `mcgit.tag` | `tag`, `tree tag` |
 | `mcgit.restore` | `restore`, `tree restore` |
 | `mcgit.doctor` | `doctor` |

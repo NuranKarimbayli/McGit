@@ -402,6 +402,30 @@ public final class McGitCore implements Closeable {
         }
     }
 
+    /** Async ignored-path listing for {@code /mcgit ignores}; any thread. */
+    public CompletableFuture<IgnoreReport> ignores(String filter) {
+        if (!started || executor == null || executor.isShutdown()) {
+            return CompletableFuture.completedFuture(IgnoreReport.empty());
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    if (!Files.isDirectory(serverRoot.resolve(".git"))) {
+                        return IgnoreReport.empty();
+                    }
+                    GitService git = gitService();
+                    git.open(false, null);
+                    return git.ignoredPaths(filter);
+                } catch (Exception e) {
+                    logger.warn("Ignores scan failed: " + e.getMessage());
+                    return IgnoreReport.empty();
+                }
+            }, executor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(IgnoreReport.empty());
+        }
+    }
+
     /** Async commit history for {@code /mcgit log}; safe from any thread. */
     public CompletableFuture<java.util.List<CommitInfo>> log(int count) {
         if (!started || executor == null || executor.isShutdown()) {

@@ -180,11 +180,31 @@ class CommandRouterTest {
     }
 
     @Test
+    void ignoresRoutesWithOptionalPathFilter() {
+        CommandRouter.Route r = parse("ignores");
+        assertEquals(CommandRouter.Action.IGNORES, r.action());
+        assertEquals("ignores", r.sub());
+        assertNull(r.arg());
+        // Multi-word paths are re-joined like backup's path argument.
+        CommandRouter.Route f = parse("ignores", "plugins", "x");
+        assertEquals(CommandRouter.Action.IGNORES, f.action());
+        assertEquals("plugins x", f.arg());
+        assertEquals(CommandRouter.Action.IGNORES, parse("IGNORES").action());
+    }
+
+    @Test
+    void ignoresTopLevelSuggestion() {
+        assertEquals(List.of("ignores"), CommandRouter.suggest(new String[]{"i"}));
+        assertEquals(List.of("ignores"), CommandRouter.suggest(new String[]{"ig"}));
+    }
+
+    @Test
     void permissionMappingCoversNewSubcommands() {
         assertEquals(McGitPermissions.BACKUP, McGitPermissions.requiredNode("commit"));
         assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));
         assertEquals(McGitPermissions.RESTORE, McGitPermissions.requiredNode("restore"));
         assertEquals(McGitPermissions.DASHBOARD, McGitPermissions.requiredNode("dashboard"));
+        assertEquals(McGitPermissions.IGNORES, McGitPermissions.requiredNode("ignores"));
         assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("lang"));
         assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("LANG".toLowerCase()));
         assertNull(McGitPermissions.requiredNode("tree"));

@@ -436,7 +436,16 @@ public final class GitService implements Closeable {
      * all descendants, which a single-path check would miss.
      */
     private static boolean isIgnored(IgnoreNode node, String path) {
-        if (node.isIgnored(path, false) == IgnoreNode.MatchResult.IGNORED) {
+        return isIgnored(node, path, false);
+    }
+
+    /**
+     * As {@link #isIgnored(IgnoreNode, String)} but evaluates the path itself
+     * with the correct file/dir flag — dir-only patterns like {@code world&#42;/}
+     * only match when {@code isDir} is true.
+     */
+    private static boolean isIgnored(IgnoreNode node, String path, boolean isDir) {
+        if (node.isIgnored(path, isDir) == IgnoreNode.MatchResult.IGNORED) {
             return true;
         }
         int idx = path.indexOf('/');
@@ -1215,6 +1224,82 @@ public final class GitService implements Closeable {
             }
         }
         return node;
+    }
+
+    /**
+     * Lists paths ignored by {@code .gitignore} and {@code .git/info/exclude}
+     * — the same rule sources the commit pipeline honors. An ignored
+     * directory is reported once (trailing {@code /}) and pruned, so huge
+     * dirs like {@code world/} stay a single line.
+     *
+     * @param filter optional path filter: the path itself when ignored,
+     *               otherwise ignored descendants when it is a directory;
+     *               {@code null}/blank scans the whole worktree
+     */
+    public IgnoreReport ignoredPaths(String filter) throws IOException {
+        IgnoreNode node = loadIgnoreNode();
+        List<String> out = new ArrayList<>();
+        String f = normalizeFilter(filter);
+        if (f == null) {
+            collectIgnored(workDir, "", node, out);
+        } else {
+            Path target = workDir.resolve(f).normalize();
+            if (!target.startsWith(workDir)) {
+                // traversal attempt — report nothing rather than scan outside
+                return new IgnoreReport(true, node != null, List.of());
+            }
+            if (node != null && isIgnoredAny(node, f)) {
+                out.add(f + (Files.isDirectory(target) ? "/" : ""));
+            } else if (Files.isDirectory(target)) {
+                collectIgnored(target, f, node, out);
+            }
+        }
+        out.sort(null);
+        return new IgnoreReport(true, node != null, out);
+    }
+
+    /** Recursive scan; prunes (does not descend into) ignored directories. */
+    private void collectIgnored(Path dir, String relPrefix, IgnoreNode node,
+                                List<String> out) throws IOException {
+        try (java.util.stream.Stream<Path> stream = Files.list(dir)) {
+            for (Path p : (Iterable<Path>) stream::iterator) {
+                String name = p.getFileName().toString();
+                if (name.equals(".git")) {
+                    continue;
+                }
+                String rel = relPrefix.isEmpty() ? name : relPrefix + "/" + name;
+                boolean isDir = Files.isDirectory(p,
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                if (node != null && isIgnored(node, rel, isDir)) {
+                    out.add(rel + (isDir ? "/" : ""));
+                    continue; // everything beneath is ignored too
+                }
+                if (isDir) {
+                    collectIgnored(p, rel, node, out);
+                }
+            }
+        }
+    }
+
+    /** Filter normalization: {@code null}/blank/dot → whole-tree scan. */
+    private static String normalizeFilter(String filter) {
+        if (filter == null) {
+            return null;
+        }
+        String f = filter.trim().replace('\\', '/');
+        while (f.startsWith("/")) {
+            f = f.substring(1);
+        }
+        while (f.endsWith("/") && f.length() > 1) {
+            f = f.substring(0, f.length() - 1);
+        }
+        return f.isEmpty() || f.equals(".") ? null : f;
+    }
+
+    /** Like {@link #isIgnored} but also matches dir-only patterns on the path itself. */
+    private static boolean isIgnoredAny(IgnoreNode node, String path) {
+        return isIgnored(node, path)
+                || node.isIgnored(path, true) == IgnoreNode.MatchResult.IGNORED;
     }
 
     /**

@@ -4,6 +4,7 @@ import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.CommitInfo;
 import dev.mcgit.core.DoctorFormatter;
 import dev.mcgit.core.GitService;
+import dev.mcgit.core.IgnoresFormatter;
 import dev.mcgit.core.CommandHelp;
 import dev.mcgit.core.DashboardFormatter;
 import dev.mcgit.core.CommandRouter;
@@ -75,6 +76,8 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
             case COMMIT_USAGE -> msg(sender, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
             case DIFF -> core.diff().thenAccept(diffs -> reply(sender, describeDiff(diffs, m())));
+            case IGNORES -> core.ignores(route.arg()).thenAccept(report -> reply(sender,
+                    String.join("\n", IgnoresFormatter.lines(report, route.arg(), m()))));
             case DOCTOR -> core.doctor().thenAccept(report -> reply(sender,
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
@@ -192,6 +195,12 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
         // /mcgit backup <path> — filesystem completion under the proxy root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(sender, McGitPermissions.BACKUP)) {
+            McGitCore c = plugin.core();
+            return c == null ? java.util.List.of() : c.suggestPaths(args[1]);
+        }
+        // /mcgit ignores <path> — same filesystem completion as backup.
+        if (args.length == 2 && args[0].equalsIgnoreCase("ignores")
+                && hasPermission(sender, McGitPermissions.IGNORES)) {
             McGitCore c = plugin.core();
             return c == null ? java.util.List.of() : c.suggestPaths(args[1]);
         }

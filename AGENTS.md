@@ -293,3 +293,18 @@ response with ready-to-paste SpigotMC texts:
   fallback. Supplier runs on the git thread — keep it cheap.
 - `git.commit-message` already deep-merges via secrets.local.yml; `/mcgit
   commit -m` bypasses the template (scrubFreeText path unchanged).
+
+## M15 additions (v0.3.10)
+
+- `/mcgit ignores [path]` (node `mcgit.ignores`): core `GitService
+  .ignoredPaths(filter)` scans the worktree with the SAME IgnoreNode sources
+  as commits (.gitignore + .git/info/exclude via loadIgnoreNode) and PRUNES
+  ignored dirs to a single `dir/` entry — world/, logs/ never flood output.
+  `isIgnored(node,path,isDir)` overload exists because dir-only patterns
+  (world*/) need isDir=true; the 2-arg form is file-semantics for index paths.
+  NEVER write `*/` inside a javadoc comment — it closes the comment early.
+- `IgnoreReport` + `IgnoresFormatter` (core) — adapters only join lines;
+  formatter caps display at 20 + "… and N more". Filters: ignored path →
+  itself; existing dir → ignored descendants; `..`/absolute → empty.
+- Depth-2 tab-completion: `ignores` shares `suggestPaths` with `backup`
+  (permission-gated by mcgit.ignores).

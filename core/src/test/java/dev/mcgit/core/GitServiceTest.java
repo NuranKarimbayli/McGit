@@ -778,6 +778,63 @@ class GitServiceTest {
         git.close();
     }
 
+    // ---- /mcgit ignores ----
+
+    @Test
+    void ignoredPathsListsRulesAndHonorsFilter() throws Exception {
+        Files.createDirectories(workDir.resolve("world/region"));
+        Files.writeString(workDir.resolve("world/region/r.0.0.mca"), "x");
+        Files.createDirectories(workDir.resolve("logs"));
+        Files.writeString(workDir.resolve("logs/latest.log"), "x");
+        Files.createDirectories(workDir.resolve("plugins/x"));
+        Files.writeString(workDir.resolve("plugins/x/plugin.jar"), "x");
+        Files.writeString(workDir.resolve("notes.txt"), "keep\n");
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+
+        IgnoreReport all = git.ignoredPaths(null);
+        assertTrue(all.gitInitialized());
+        assertTrue(all.hasRules());
+        // Ignored dirs collapse to one pruned entry — no world/region/... rows.
+        assertTrue(all.entries().contains("world/"), all.entries().toString());
+        assertTrue(all.entries().contains("logs/"), all.entries().toString());
+        assertTrue(all.entries().contains("plugins/x/plugin.jar"),
+                all.entries().toString());
+        assertFalse(all.entries().contains("notes.txt"), all.entries().toString());
+        assertFalse(all.entries().stream().anyMatch(e -> e.startsWith("world/region")),
+                "ignored dir contents must be pruned: " + all.entries());
+
+        // Filter on an ignored directory → just the dir itself.
+        assertEquals(java.util.List.of("world/"), git.ignoredPaths("world").entries());
+        assertEquals(java.util.List.of("world/"), git.ignoredPaths("world/").entries());
+
+        // Filter on a directory → ignored descendants only.
+        IgnoreReport plugins = git.ignoredPaths("plugins");
+        assertTrue(plugins.entries().contains("plugins/x/plugin.jar"),
+                plugins.entries().toString());
+
+        // Filter on a non-ignored file → empty, not an error.
+        assertTrue(git.ignoredPaths("notes.txt").entries().isEmpty());
+
+        // Traversal attempts scan nothing outside the root.
+        assertTrue(git.ignoredPaths("../outside").entries().isEmpty());
+        git.close();
+    }
+
+    @Test
+    void ignoredPathsWithoutGitignoreReportsNoRules() throws Exception {
+        Files.writeString(workDir.resolve("anything.txt"), "x\n");
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        IgnoreReport r = git.ignoredPaths(null);
+        assertTrue(r.gitInitialized());
+        assertFalse(r.hasRules());
+        assertTrue(r.entries().isEmpty());
+        git.close();
+    }
+
     // ---- /mcgit dashboard branch tips ----
 
     @Test

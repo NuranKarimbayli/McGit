@@ -10,6 +10,7 @@ package dev.mcgit.core;
  *   <li>{@code mcgit.backup} — {@code /mcgit backup}</li>
  *   <li>{@code mcgit.status} — {@code /mcgit status|log|last}</li>
  *   <li>{@code mcgit.diff} — {@code /mcgit diff}</li>
+ *   <li>{@code mcgit.ignores} — {@code /mcgit ignores}</li>
  *   <li>{@code mcgit.tag} — {@code /mcgit tag}</li>
  *   <li>{@code mcgit.restore} — {@code /mcgit restore}</li>
  *   <li>{@code mcgit.reload} — {@code /mcgit reload}</li>
@@ -26,6 +27,7 @@ public final class McGitPermissions {
     public static final String BACKUP = "mcgit.backup";
     public static final String STATUS = "mcgit.status";
     public static final String DIFF = "mcgit.diff";
+    public static final String IGNORES = "mcgit.ignores";
     public static final String TAG = "mcgit.tag";
     public static final String RESTORE = "mcgit.restore";
     public static final String RELOAD = "mcgit.reload";
@@ -47,6 +49,7 @@ public final class McGitPermissions {
             case "backup", "commit" -> BACKUP;
             case "status", "log", "last" -> STATUS;
             case "diff" -> DIFF;
+            case "ignores" -> IGNORES;
             case "tag" -> TAG;
             case "restore" -> RESTORE;
             case "reload" -> RELOAD;

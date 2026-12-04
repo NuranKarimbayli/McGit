@@ -10,6 +10,7 @@ import dev.mcgit.core.CommandHelp;
 import dev.mcgit.core.DashboardFormatter;
 import dev.mcgit.core.CommandRouter;
 import dev.mcgit.core.GitService;
+import dev.mcgit.core.IgnoresFormatter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
@@ -79,6 +80,8 @@ final class McGitVelocityCommand implements SimpleCommand {
             case COMMIT_USAGE -> tell(source, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> tell(source, describe(info, m())));
             case DIFF -> core.diff().thenAccept(diffs -> tell(source, describeDiff(diffs, m())));
+            case IGNORES -> core.ignores(route.arg()).thenAccept(report -> tell(source,
+                    String.join("\n", IgnoresFormatter.lines(report, route.arg(), m()))));
             case DOCTOR -> core.doctor().thenAccept(report -> tell(source,
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> tell(source,
@@ -194,6 +197,12 @@ final class McGitVelocityCommand implements SimpleCommand {
         // /mcgit backup <path> — filesystem completion under the proxy root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(invocation.source(), McGitPermissions.BACKUP)) {
+            McGitCore c = plugin.core();
+            return c == null ? List.of() : c.suggestPaths(args[1]);
+        }
+        // /mcgit ignores <path> — same filesystem completion as backup.
+        if (args.length == 2 && args[0].equalsIgnoreCase("ignores")
+                && hasPermission(invocation.source(), McGitPermissions.IGNORES)) {
             McGitCore c = plugin.core();
             return c == null ? List.of() : c.suggestPaths(args[1]);
         }

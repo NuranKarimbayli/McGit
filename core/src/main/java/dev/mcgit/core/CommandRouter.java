@@ -14,6 +14,7 @@ import java.util.Locale;
  *   /mcgit backup [path]              run a backup now (optionally scoped)
  *   /mcgit commit [-m "message"]      backup with default or custom message
  *   /mcgit status|log|last|diff       read-only inspection
+ *   /mcgit ignores [path]             list .gitignore-ignored paths
  *   /mcgit doctor                     repository health &amp; size audit
  *   /mcgit dashboard                  multi-server backup status overview
  *   /mcgit lang &lt;locale&gt;            switch UI language (languages/*.yml)
@@ -27,7 +28,7 @@ public final class CommandRouter {
 
     public enum Action {
         HELP, BACKUP, COMMIT, COMMIT_USAGE, STATUS, LOG, LAST, DIFF,
-        DOCTOR, DASHBOARD, LANG, TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
+        IGNORES, DOCTOR, DASHBOARD, LANG, TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
     }
 
     /**
@@ -63,6 +64,8 @@ public final class CommandRouter {
                     args.length > 1 ? args[1] : null, null, null);
             case "last" -> new Route(Action.LAST, "last", null, null, null);
             case "diff" -> new Route(Action.DIFF, "diff", null, null, null);
+            case "ignores" -> new Route(Action.IGNORES, "ignores",
+                    args.length > 1 ? join(args, 1) : null, null, null);
             case "doctor" -> new Route(Action.DOCTOR, "doctor", null, null, null);
             case "dashboard" -> new Route(Action.DASHBOARD, "dashboard", null, null, null);
             case "lang" -> new Route(Action.LANG, "lang",

@@ -13,7 +13,7 @@ public final class CommandHelp {
 
     /** Top-level subcommands (first token after the command label). */
     public static final List<String> TOP_LEVEL = List.of(
-            "backup", "commit", "status", "log", "last", "diff",
+            "backup", "commit", "status", "log", "last", "diff", "ignores",
             "doctor", "dashboard", "lang", "tree", "reload", "help");
 
     /** Children of {@code /mcgit tree} (snapshot/recovery operations). */
