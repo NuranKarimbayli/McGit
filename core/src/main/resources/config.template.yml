@@ -36,8 +36,12 @@ repo:
 git:
   author-name: "McGit"
   author-email: "mcgit@localhost"
-  # {timestamp} is replaced at commit time. /mcgit commit -m "msg" overrides.
-  commit-message: "mcgit backup {timestamp}"
+  # Commit message template. Placeholders (resolved at commit time):
+  #   {timestamp} {date} {time}  {branch}  {hostname} {server}
+  #   {worlds-count}  {platform}
+  # {worlds-count} is the loaded world count on Bukkit servers and "n/a"
+  # on proxies. /mcgit commit -m "msg" overrides the template entirely.
+  commit-message: "mcgit backup {branch} @ {hostname} — {timestamp}"
   # Push to remote after each commit. Set false to only commit locally.
   auto-push: true
   # Run one final backup when the server shuts down (/stop, restart).

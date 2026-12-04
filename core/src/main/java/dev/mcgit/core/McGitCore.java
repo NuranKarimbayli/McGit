@@ -4,10 +4,9 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -71,6 +70,30 @@ public final class McGitCore implements Closeable {
     /** Optional: persist worlds before each backup (backend servers only). */
     public void setWorldSaver(WorldSaver worldSaver) {
         this.worldSaver = worldSaver;
+    }
+
+    /**
+     * Supplies platform environment values ({@code {hostname}},
+     * {@code {worlds-count}}, {@code {platform}}) for commit-message
+     * templates. Called on the git worker thread at commit time — must be
+     * cheap and thread-safe. Defaults to {@link EnvSnapshot#FALLBACK}.
+     */
+    private volatile Supplier<EnvSnapshot> envSupplier =
+            () -> EnvSnapshot.FALLBACK;
+
+    public void setEnvSupplier(Supplier<EnvSnapshot> envSupplier) {
+        if (envSupplier != null) {
+            this.envSupplier = envSupplier;
+        }
+    }
+
+    private EnvSnapshot envSnapshot() {
+        try {
+            EnvSnapshot s = envSupplier.get();
+            return s != null ? s : EnvSnapshot.FALLBACK;
+        } catch (Throwable t) {
+            return EnvSnapshot.FALLBACK;
+        }
     }
 
     /** Replaces all backup listeners (progress/result callbacks for UIs). */
@@ -747,7 +770,8 @@ public final class McGitCore implements Closeable {
             String custom = activeCommitMessage;
             String message = custom != null && !custom.isBlank()
                     ? scrubber.scrubFreeText(custom)
-                    : renderMessage(cfg.commitMessage, cfg.branch);
+                    : CommitTemplate.render(cfg.commitMessage, cfg.branch,
+                            envSnapshot());
             GitService.CommitResult commit = git.commitAll(
                     message, cfg.authorName, cfg.authorEmail, scrubber, this::emitPhase,
                     activePaths);
@@ -862,15 +886,6 @@ public final class McGitCore implements Closeable {
             }
         }
         return null;
-    }
-
-    private static String renderMessage(String template, String branch) {
-        LocalDateTime now = LocalDateTime.now();
-        return template
-                .replace("{timestamp}", now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
-                .replace("{date}", now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")))
-                .replace("{time}", now.format(DateTimeFormatter.ofPattern("HH:mm:ss")))
-                .replace("{branch}", branch);
     }
 
     /**

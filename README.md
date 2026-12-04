@@ -124,8 +124,11 @@ proxies skip that step entirely.
 ### Custom commit messages
 
 `/mcgit commit` runs a backup using the `git.commit-message` template from
-`mcgit.yml` (default `"mcgit backup {timestamp}"`). Pass `-m` for a custom
-message — quoted multi-word or bare words both work:
+`mcgit.yml` (default `"mcgit backup {timestamp}"`). The template applies to
+manual, debounced, and scheduled backups. Placeholders: `{timestamp}`,
+`{date}`, `{time}`, `{branch}`, `{hostname}`/`{server}`, `{worlds-count}`
+(world count on Bukkit, `n/a` on proxies), `{platform}`. Pass `-m` for a
+custom message — quoted multi-word or bare words both work:
 
 ```
 /mcgit commit -m "before world edit"

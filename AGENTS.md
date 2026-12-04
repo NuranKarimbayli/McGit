@@ -279,3 +279,17 @@ response with ready-to-paste SpigotMC texts:
 - `status()` fills the extra fields guarded (try/catch per field) — status
   must never fail because of the audit extras; all git I/O stays on the
   `mcgit-git` thread via `McGitCore.status()`.
+
+## M14 additions (v0.3.9)
+
+- Commit-message templates: core `CommitTemplate.render(template, branch,
+  EnvSnapshot)` resolves `{timestamp} {date} {time} {branch} {hostname}
+  {server} {worlds-count} {platform}`; blank/null template → DEFAULT;
+  values sanitized of control chars; unknown `{...}` left as-is.
+- `McGitCore.setEnvSupplier(Supplier<EnvSnapshot>)` — adapters MUST set it
+  on every `new McGitCore` (onEnable AND reloadCore): Bukkit passes
+  `Bukkit.getWorlds().size()` + "bukkit", proxies pass `null` worlds →
+  rendered "n/a". `EnvSnapshot.localHostname()` = InetAddress w/ "unknown"
+  fallback. Supplier runs on the git thread — keep it cheap.
+- `git.commit-message` already deep-merges via secrets.local.yml; `/mcgit
+  commit -m` bypasses the template (scrubFreeText path unchanged).

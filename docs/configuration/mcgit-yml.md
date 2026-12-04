@@ -24,7 +24,7 @@ repo:
 git:
   author-name: "McGit"
   author-email: "mcgit@localhost"
-  commit-message: "mcgit backup {timestamp}"   # {timestamp} replaced at commit time
+  commit-message: "mcgit backup {branch} @ {hostname} — {timestamp}"
   auto-push: true        # push after each commit; false = local commits only
   backup-on-shutdown: true  # final backup on /stop (bounded ~12s wait)
   auto-backup-mode: "debounced"   # debounced | interval — see Auto-backup guide
@@ -33,6 +33,23 @@ git:
   debounce-check-minutes: 5        # change-poll frequency
   credential-username: "x-access-token"  # any non-empty value works for PATs
 ```
+
+`commit-message` is a template resolved at commit time for manual, debounced,
+and scheduled backups alike. Placeholders:
+
+| Placeholder | Value |
+| ----------- | ----- |
+| `{timestamp}` | `yyyy-MM-dd HH:mm:ss` at commit time |
+| `{date}` / `{time}` | `yyyy-MM-dd` / `HH:mm:ss` |
+| `{branch}` | Active git branch (e.g. `servers/survival`) |
+| `{hostname}` / `{server}` | Machine or proxy hostname (`unknown` if unresolvable) |
+| `{worlds-count}` | Loaded world count on Bukkit servers; `n/a` on proxies |
+| `{platform}` | `bukkit`, `velocity`, or `bungee` |
+
+A blank or missing value falls back to `"mcgit backup {timestamp}"`. Values
+are sanitized (control characters stripped) so they can't break the commit
+message. `/mcgit commit -m "msg"` bypasses the template entirely, and
+`secrets.local.yml` can override `commit-message` per server.
 
 ## secrets
 

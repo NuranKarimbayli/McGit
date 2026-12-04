@@ -53,6 +53,24 @@ class McGitCoreTest {
     }
 
     @Test
+    void commitMessageTemplateResolvesPlaceholders() throws Exception {
+        McGitCore core = startedCore(writeConfig(
+                "  commit-message: \"tpl {branch} {hostname} {worlds-count} {platform} {timestamp}\"\n"));
+        core.setEnvSupplier(() -> new EnvSnapshot("testhost", 2, "testplatform"));
+        seedChange();
+
+        BackupResult result = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.SUCCESS, result.status());
+
+        List<CommitInfo> commits = core.log(10).get(5, TimeUnit.SECONDS);
+        assertEquals(1, commits.size());
+        String msg = commits.get(0).message();
+        assertTrue(msg.startsWith("tpl servers/default testhost 2 testplatform "), msg);
+        assertTrue(msg.matches("tpl servers/default testhost 2 testplatform \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"), msg);
+        core.close();
+    }
+
+    @Test
     void shutdownBackupCommitsPendingChanges() throws Exception {
         McGitCore core = startedCore(writeConfig(""));
         seedChange();

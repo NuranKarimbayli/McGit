@@ -15,6 +15,7 @@ import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
 import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.EnvSnapshot;
 import dev.mcgit.core.LanguageFiles;
 import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
@@ -41,7 +42,7 @@ import java.time.Duration;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.3.8",
+        version = "0.3.9",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -78,6 +79,8 @@ public final class McGitVelocityPlugin {
         Path configFile = dataDirectory.resolve("mcgit.yml");
 
         core = new McGitCore(serverRoot, configFile, new VelocityLogger(logger));
+        core.setEnvSupplier(() -> new EnvSnapshot(
+                EnvSnapshot.localHostname(), null, "velocity"));
         try {
             core.start();
         } catch (IOException e) {
@@ -217,6 +220,8 @@ public final class McGitVelocityPlugin {
         }
         core = new McGitCore(serverRoot, dataDirectory.resolve("mcgit.yml"),
                 new VelocityLogger(logger));
+        core.setEnvSupplier(() -> new EnvSnapshot(
+                EnvSnapshot.localHostname(), null, "velocity"));
         core.start();
         scheduleAutoBackup();
         startDiscord();

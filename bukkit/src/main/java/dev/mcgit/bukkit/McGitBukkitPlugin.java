@@ -5,6 +5,7 @@ import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
 import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.EnvSnapshot;
 import dev.mcgit.core.McGitConfig;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.LanguageFiles;
@@ -57,6 +58,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
         core = new McGitCore(serverRoot, configFile, new BukkitLogger(getLogger()));
         core.setWorldSaver(this::saveAllWorlds);
+        core.setEnvSupplier(() -> new EnvSnapshot(
+                EnvSnapshot.localHostname(), Bukkit.getWorlds().size(), "bukkit"));
 
         try {
             core.start();
@@ -206,6 +209,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         core = new McGitCore(serverRoot,
                 getDataFolder().toPath().resolve("mcgit.yml"), new BukkitLogger(getLogger()));
         core.setWorldSaver(this::saveAllWorlds);
+        core.setEnvSupplier(() -> new EnvSnapshot(
+                EnvSnapshot.localHostname(), Bukkit.getWorlds().size(), "bukkit"));
         core.start();
         reloadMessages();
         syncAliases(); // re-registers /git, /mg, ... after config reload

@@ -229,6 +229,21 @@ class McGitConfigLoaderTest {
     }
 
     @Test
+    void secretsLocalOverridesCommitMessageTemplate() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                git:
+                  commit-message: "base {branch}"
+                """);
+        Files.writeString(dir.resolve("secrets.local.yml"), """
+                git:
+                  commit-message: "local {hostname}"
+                """);
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertEquals("local {hostname}", c.commitMessage);
+    }
+
+    @Test
     void secretsLocalMissingIsFine() throws IOException {
         Path cfg = dir.resolve("mcgit.yml");
         Files.writeString(cfg, "repo:\n  branch: \"servers/x\"\n");

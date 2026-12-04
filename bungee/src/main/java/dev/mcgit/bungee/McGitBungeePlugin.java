@@ -5,6 +5,7 @@ import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.ConsoleText;
 import dev.mcgit.core.DebouncedBackup;
 import dev.mcgit.core.DiscordNotifier;
+import dev.mcgit.core.EnvSnapshot;
 import dev.mcgit.core.LanguageFiles;
 import dev.mcgit.core.LanguageManager;
 import dev.mcgit.core.McGitConfig;
@@ -48,6 +49,8 @@ public final class McGitBungeePlugin extends Plugin {
         Path configFile = getDataFolder().toPath().resolve("mcgit.yml");
 
         core = new McGitCore(serverRoot, configFile, new BungeeLogger(getLogger()));
+        core.setEnvSupplier(() -> new EnvSnapshot(
+                EnvSnapshot.localHostname(), null, "bungee"));
         try {
             core.start();
         } catch (IOException e) {
@@ -168,6 +171,8 @@ public final class McGitBungeePlugin extends Plugin {
         }
         core = new McGitCore(serverRoot,
                 getDataFolder().toPath().resolve("mcgit.yml"), new BungeeLogger(getLogger()));
+        core.setEnvSupplier(() -> new EnvSnapshot(
+                EnvSnapshot.localHostname(), null, "bungee"));
         core.start();
         scheduleAutoBackup();
         startDiscord();
