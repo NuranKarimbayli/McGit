@@ -51,6 +51,20 @@ are sanitized (control characters stripped) so they can't break the commit
 message. `/mcgit commit -m "msg"` bypasses the template entirely, and
 `secrets.local.yml` can override `commit-message` per server.
 
+## token
+
+```yaml
+token:
+  env-var: "MCGIT_GITHUB_TOKEN"  # environment variable checked first
+  file: "token.local"            # filename resolved in the plugin data dir
+                                # (plugins/McGit/ on Bukkit/Bungee,
+                                # plugins/mcgit/ on Velocity — auto-created
+                                # empty on first run), then the legacy
+                                # server-root copy as fallback
+```
+
+See [Secrets & local overrides](secrets.md) for the full resolution order.
+
 ## secrets
 
 ```yaml
@@ -69,7 +83,7 @@ ignore:
   extra-patterns: []         # more .gitignore patterns, e.g. "plugins/WorldEdit/history/"
 ```
 
-McGit maintains a managed `.gitignore` block in your server root — worlds, plugin jars, `token.local`, `backups/`, runtime files, and `extra-patterns` are covered. Ignored files already tracked are automatically untracked on the next full commit.
+McGit maintains a managed `.gitignore` block in your server root — worlds, plugin jars, `token.local` (plugin dir **and** server root via `**/token.local`), `backups/`, runtime files, and `extra-patterns` are covered. Ignored files already tracked are automatically untracked on the next full commit.
 
 ## commands
 

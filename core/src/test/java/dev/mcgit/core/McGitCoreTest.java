@@ -659,4 +659,100 @@ class McGitCoreTest {
                 "the surviving dir must be the newest restore's");
         core.close();
     }
+
+    // ---- plugin-dir token.local (auto-create + resolution + gitignore) ----
+
+    private Path pluginTokenFile() {
+        // writeConfig() places mcgit.yml in plugins/McGit/ → that IS the
+        // plugin data dir on every adapter.
+        return serverRoot.resolve("plugins/McGit/token.local");
+    }
+
+    @Test
+    void pluginTokenFileAutoCreatedEmpty() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        Path token = pluginTokenFile();
+        assertTrue(Files.isRegularFile(token),
+                "token.local must be auto-created in the plugin data dir");
+        assertEquals("", Files.readString(token).trim(),
+                "auto-created token file must start empty");
+        core.close();
+    }
+
+    @Test
+    void pluginTokenFilePreservesExistingContent() throws Exception {
+        Path cfg = writeConfig("");
+        Path token = pluginTokenFile();
+        Files.createDirectories(token.getParent());
+        Files.writeString(token, "ghp_existing_token\n");
+
+        McGitCore core = startedCore(cfg);
+        assertEquals("ghp_existing_token", Files.readString(token).trim(),
+                "an existing token file must never be overwritten");
+        core.close();
+    }
+
+    @Test
+    void pluginTokenFileRecreatedOnReloadIfMissing() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        Path token = pluginTokenFile();
+        assertTrue(Files.isRegularFile(token));
+        Files.delete(token);
+        core.close();
+
+        // A reload builds a fresh core → start() → ensurePluginTokenFile().
+        McGitCore core2 = startedCore(writeConfig(""));
+        assertTrue(Files.isRegularFile(token),
+                "reload must recreate a missing token.local");
+        core2.close();
+    }
+
+    @Test
+    void resolveTokenPrefersPluginDirOverRoot() throws Exception {
+        Path cfg = writeConfig("");
+        Files.writeString(pluginTokenFile(), "plugin_tok\n");
+        Files.writeString(serverRoot.resolve("token.local"), "root_tok\n");
+
+        McGitCore core = startedCore(cfg);
+        assertEquals("plugin_tok", core.resolveToken(core.config()),
+                "plugin-dir token.local must win over the legacy root file");
+        core.close();
+    }
+
+    @Test
+    void resolveTokenFallsBackToRootWhenPluginFileEmptyOrMissing() throws Exception {
+        Path cfg = writeConfig("");
+        Files.writeString(serverRoot.resolve("token.local"), "root_tok\n");
+
+        McGitCore core = startedCore(cfg);
+        // start() auto-created an EMPTY plugin token.local — it must be
+        // skipped so the legacy root file still resolves.
+        assertEquals("", Files.readString(pluginTokenFile()).trim());
+        assertEquals("root_tok", core.resolveToken(core.config()),
+                "empty plugin token.local must fall back to root token.local");
+        core.close();
+    }
+
+    @Test
+    void pluginTokenFileNeverCommitted() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        Path token = pluginTokenFile();
+        Files.writeString(token, "ghp_supersecret\n");
+        seedChange();
+        BackupResult r = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.SUCCESS, r.status());
+
+        String gi = Files.readString(serverRoot.resolve(".gitignore"));
+        assertTrue(gi.contains("**/token.local"),
+                "managed .gitignore must cover the plugin-dir token file");
+
+        // If token.local had been committed, editing it would surface as a
+        // modification; an ignored file stays invisible to status/diff.
+        Files.writeString(token, "ghp_supersecret_v2\n");
+        List<GitService.FileDiff> diffs = core.diff().get(5, TimeUnit.SECONDS);
+        assertTrue(diffs.stream().noneMatch(
+                        d -> d.path().equals("plugins/McGit/token.local")),
+                "token.local must never enter the commit pipeline: " + diffs);
+        core.close();
+    }
 }

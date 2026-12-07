@@ -427,3 +427,19 @@ response with ready-to-paste SpigotMC texts:
   successful `restore()`.
 - `GitService.restoreTo` skips any tree entry named `.git` (or under a
   `.git/` dir) — a crafted tree can't plant repository metadata.
+
+## M15 additions (v0.3.15, plugin-dir token.local)
+
+- `token.local` now lives in the PLUGIN DATA DIR — `configFile.getParent()`
+  in core (`plugins/McGit/` on Bukkit/Bungee, `plugins/mcgit/` on Velocity);
+  no adapter changes needed. `McGitCore.ensurePluginTokenFile()` runs in
+  `start()` (covers enable AND reload): creates the file EMPTY if missing,
+  never overwrites, POSIX `rw-------` best-effort (no-op on Windows).
+- `resolveToken` order: env var → plugin-dir `token.file` → legacy
+  server-root `token.file`. Empty/whitespace files are skipped; first
+  non-blank line wins. Package-private for tests.
+- `IgnoreManager.addTokenPattern` now emits BOTH `tokenFile` and
+  `**/tokenFile` — the `**/` variant covers the plugin data dir at any
+  depth so the token can never be staged even when `plugins/` is tracked
+  or `secrets.mode: raw`. Bare `token.local` (no slash) already matched
+  any depth; `**/` makes custom/nested `token.file` names safe too.

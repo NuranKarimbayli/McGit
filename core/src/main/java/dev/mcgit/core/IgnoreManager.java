@@ -71,6 +71,11 @@ public final class IgnoreManager {
             return;
         }
         patterns.add(tokenFile);
+        // The token file is also auto-created inside the plugin data dir
+        // (plugins/McGit/ on Bukkit/Bungee, plugins/mcgit/ on Velocity) —
+        // '**/' covers it at any depth so it can never be staged, even when
+        // plugins/ is committed or secrets.mode is raw.
+        patterns.add("**/" + tokenFile);
     }
 
     /**

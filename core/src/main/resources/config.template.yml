@@ -83,8 +83,12 @@ ignore:
   extra-patterns: []
 
 token:
-  # Resolution order: env var first, then this file (gitignored, never
-  # committed). Typical secrets.local.yml override:
+  # Resolution order: env var first, then the file below — looked up in the
+  # plugin data dir FIRST (plugins/McGit/token.local on Bukkit/Bungee,
+  # plugins/mcgit/token.local on Velocity; auto-created empty on first run),
+  # then the legacy server-root copy as a fallback. Empty files are skipped.
+  # Both locations are gitignored and can never be committed.
+  # Typical secrets.local.yml override:
   #   token:
   #     env-var: "MCGIT_GITHUB_TOKEN"
   #     file: "token.local"

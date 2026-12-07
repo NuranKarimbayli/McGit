@@ -163,6 +163,7 @@ public final class McGitCore implements Closeable {
             logger.info("Created default config at " + configFile
                     + " — set repo.url and repo.branch before the first backup.");
         }
+        ensurePluginTokenFile();
         try {
             this.scrubber = new SecretsScrubber(config);
         } catch (RuntimeException e) {
@@ -1154,7 +1155,8 @@ public final class McGitCore implements Closeable {
                 if (token == null) {
                     return BackupResult.of(BackupResult.Status.FAILED,
                             "no token found — set env var " + cfg.tokenEnvVar
-                                    + " or create " + cfg.tokenFile + " in the server root");
+                                    + " or create " + cfg.tokenFile + " in "
+                                    + pluginDataDir() + " (or the server root)");
                 }
                 emitPhase(BackupPhase.PUSHING);
                 GitService.PushResult push = git.pushWithRecovery(
@@ -1197,29 +1199,98 @@ public final class McGitCore implements Closeable {
     }
 
     /**
-     * Token resolution order: environment variable, then the gitignored token
-     * file in the server root. The token is never logged or persisted to git.
+     * The plugin data directory — parent of {@code mcgit.yml}
+     * ({@code plugins/McGit} on Bukkit/Bungee, {@code plugins/mcgit} on
+     * Velocity). {@code null}-safe: falls back to the server root.
      */
-    private String resolveToken(McGitConfig cfg) {
+    private Path pluginDataDir() {
+        Path parent = configFile.getParent();
+        return parent != null ? parent : serverRoot;
+    }
+
+    /**
+     * The token file inside the plugin data dir, or {@code null} when
+     * {@code token.file} would escape it (absolute path, {@code ..}).
+     */
+    private Path pluginTokenFile(McGitConfig cfg) {
+        Path dir = pluginDataDir();
+        Path f = dir.resolve(cfg.tokenFile).normalize();
+        return f.startsWith(dir) ? f : null;
+    }
+
+    /**
+     * Creates an empty token file in the plugin data dir on first run so
+     * operators have an obvious place to paste their token. Never
+     * overwrites an existing file; POSIX permissions are restricted to
+     * owner-only where the filesystem supports it (no-op on Windows).
+     * Runs on every {@link #start()} — startup AND reload.
+     */
+    private void ensurePluginTokenFile() {
+        McGitConfig cfg = config;
+        if (cfg == null) {
+            return;
+        }
+        Path f = pluginTokenFile(cfg);
+        if (f == null) {
+            return;
+        }
+        try {
+            if (Files.notExists(f)) {
+                if (f.getParent() != null) {
+                    Files.createDirectories(f.getParent());
+                }
+                Files.createFile(f);
+                try {
+                    Files.setPosixFilePermissions(f,
+                            java.nio.file.attribute.PosixFilePermissions
+                                    .fromString("rw-------"));
+                } catch (UnsupportedOperationException
+                         | java.nio.file.NoSuchFileException ignored) {
+                    // Non-POSIX filesystem (Windows) — best effort only.
+                }
+                logger.info("Created empty token file " + f
+                        + " — paste your GitHub token there, or set env var "
+                        + cfg.tokenEnvVar + ".");
+            }
+        } catch (IOException e) {
+            logger.warn("Could not create token file " + f + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * Token resolution order: environment variable, then the token file in
+     * the plugin data dir, then the legacy token file in the server root
+     * (keeps pre-existing setups working). Empty/whitespace files are
+     * skipped. The token is never logged or persisted to git.
+     */
+    String resolveToken(McGitConfig cfg) {
         String env = System.getenv(cfg.tokenEnvVar);
         if (env != null && !env.isBlank()) {
             return env.trim();
         }
-        Path tokenFile = serverRoot.resolve(cfg.tokenFile);
+        Path pluginFile = pluginTokenFile(cfg);
+        String fromPlugin = pluginFile != null ? readTokenFile(pluginFile) : null;
+        if (fromPlugin != null) {
+            return fromPlugin;
+        }
+        return readTokenFile(serverRoot.resolve(cfg.tokenFile));
+    }
+
+    /**
+     * First non-blank line of {@code file}, or {@code null} when missing,
+     * unreadable, or empty. Tolerates trailing comments or accidental
+     * extra content without leaking it into auth.
+     */
+    private String readTokenFile(Path file) {
         try {
-            if (Files.isRegularFile(tokenFile)) {
-                // First non-blank line only — tolerates trailing comments or
-                // accidental extra content without leaking it into auth.
-                String content = Files.readString(tokenFile).lines()
+            if (Files.isRegularFile(file)) {
+                return Files.readString(file).lines()
                         .map(String::trim)
                         .filter(s -> !s.isEmpty())
                         .findFirst().orElse(null);
-                if (content != null) {
-                    return content;
-                }
             }
         } catch (IOException e) {
-            logger.warn("Could not read token file " + tokenFile + ": " + e.getMessage());
+            logger.warn("Could not read token file " + file + ": " + e.getMessage());
         }
         return null;
     }

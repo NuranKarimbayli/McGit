@@ -330,7 +330,9 @@ public final class McGitConfigLoader {
                   extra-patterns: []
 
                 token:
-                  # Resolution order: env var first, then this file (gitignored, never committed).
+                  # Resolution order: env var first, then this file — checked in
+                  # the plugin data dir (auto-created empty on first run), then
+                  # the legacy server-root copy as a fallback. Gitignored.
                   env-var: "MCGIT_GITHUB_TOKEN"
                   file: "token.local"
 

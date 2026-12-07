@@ -21,6 +21,8 @@ class IgnoreManagerTest {
         assertTrue(patterns.contains("world*/"));
         assertTrue(patterns.contains("plugins/**/*.jar"));
         assertTrue(patterns.contains("token.local"));
+        // '**/' variant covers the auto-created plugins/McGit/token.local.
+        assertTrue(patterns.contains("**/token.local"));
         assertTrue(patterns.contains("config.local.yml"));
         assertTrue(patterns.contains("secrets.local.yml"));
     }

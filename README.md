@@ -89,7 +89,9 @@
 
 3. **Provide a GitHub token**, either:
    - environment variable `MCGIT_GITHUB_TOKEN`, or
-   - a file named `token.local` in the **server root** (gitignored, never committed).
+   - `plugins/McGit/token.local` — **created empty automatically on first
+     run**; just paste the token in (gitignored, never committed). A legacy
+     `token.local` in the server root still works as a fallback.
 
    Use a fine-grained PAT scoped to the single repo with **Contents: Read and write**.
 4. **Run `/mcgit backup`** (console: `mcgit backup`).
@@ -531,8 +533,9 @@ Verifies the plugin end-to-end on a real server before production use.
    Permissions → **Contents: Read and write**. Copy the token.
 3. **Configure** — edit `plugins/McGit/mcgit.yml`:
    `repo.url: "https://github.com/<you>/mcgit-backups.git"`,
-   `repo.branch: "servers/test"`. Put the PAT in `token.local` in the
-   **server root** (or set env `MCGIT_GITHUB_TOKEN`).
+   `repo.branch: "servers/test"`. Paste the PAT into
+   `plugins/McGit/token.local` (created automatically — or set env
+   `MCGIT_GITHUB_TOKEN`; a legacy root `token.local` also works).
 4. **Backup** — run `mcgit backup` in console. Expect
    `Backup complete — pushed`. Check the GitHub repo: branch
    `servers/test` should contain `server.properties`, `bukkit.yml`,

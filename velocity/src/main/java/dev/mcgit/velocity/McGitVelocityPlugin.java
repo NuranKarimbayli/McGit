@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.3.14",
+        version = "0.3.15",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )

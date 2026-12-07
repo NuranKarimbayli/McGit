@@ -7,15 +7,16 @@ McGit keeps credentials out of version control and gives you a clean way to hold
 Push/pull credentials resolve in this order (`token.*` in `mcgit.yml`):
 
 1. **Environment variable** — `token.env-var` (default `MCGIT_GITHUB_TOKEN`).
-2. **Local file** — `token.file` (default `token.local`), a gitignored file in the server root containing just the token.
+2. **Plugin data dir** — `token.file` (default `token.local`) inside the plugin folder: `plugins/McGit/token.local` on Bukkit/Spigot/Paper/Folia/BungeeCord, `plugins/mcgit/token.local` on Velocity. McGit **creates this file empty on first run** (and recreates it on reload if deleted) so there is always an obvious place for the token; on POSIX systems it is created with owner-only (`rw-------`) permissions. Empty or whitespace-only files are ignored.
+3. **Legacy server root** — the same `token.file` name in the server/proxy root, kept as a fallback so existing setups keep working. When both files exist, the plugin-dir one wins.
 
 ```yaml
 token:
   env-var: "MCGIT_GITHUB_TOKEN"
-  file: "token.local"
+  file: "token.local"   # filename used in BOTH the plugin dir and the server root
 ```
 
-`token.local` is covered by McGit's managed `.gitignore` block — it can never be committed. HTTPS auth uses `git.credential-username` (default `x-access-token`, correct for GitHub PATs).
+Both locations are covered by McGit's managed `.gitignore` block (`token.local` plus a `**/token.local` pattern) — the token file can never be committed, even when `plugins/` is tracked or `secrets.mode` is `raw`. HTTPS auth uses `git.credential-username` (default `x-access-token`, correct for GitHub PATs).
 
 ## Secret scrubbing in commits
 
@@ -47,7 +48,7 @@ git:
 
 * Deep merge: nested maps merge key-by-key; scalars and lists replace.
 * `/mcgit reload` re-applies the overlay.
-* Both `secrets.local.yml` and `token.local` are added to `.gitignore` automatically via the managed block.
+* Both `secrets.local.yml` and `token.local` (plugin dir **and** server root) are added to `.gitignore` automatically via the managed block.
 
 ## .gitignore best practices
 
@@ -69,6 +70,7 @@ crash-reports/
 session.lock
 *.lck
 token.local
+**/token.local
 config.local.yml
 secrets.local.yml
 plugins/**/*.jar
@@ -76,5 +78,5 @@ plugins/**/*.jar
 ```
 
 * Edit `ignore.extra-patterns` in `mcgit.yml` rather than hand-editing the managed block — your custom lines survive reloads.
-* Never commit real tokens; use env vars, `token.local`, or `secrets.local.yml`.
+* Never commit real tokens; use the env var, `plugins/McGit/token.local`, the legacy root `token.local`, or `secrets.local.yml`.
 * If you self-host the repo privately and want verbatim contents, `secrets.mode: raw` exists — but prefer `strict`.
