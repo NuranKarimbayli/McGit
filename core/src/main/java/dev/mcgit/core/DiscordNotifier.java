@@ -343,17 +343,36 @@ public final class DiscordNotifier implements BackupListener, Closeable {
                 if (code < 200 || code >= 300) {
                     // Discord returns a JSON error body explaining the 400 —
                     // surface it so misconfigurations are self-diagnosing.
+                    // Scrub + cap: a hostile or misconfigured endpoint could
+                    // reflect the request URL (which embeds the webhook
+                    // token in its path) back into our logs.
                     String body = resp.getEntity() != null
                             ? org.apache.hc.core5.http.io.entity.EntityUtils
                                     .toString(resp.getEntity(),
                                             java.nio.charset.StandardCharsets.UTF_8)
                             : "";
+                    body = GitService.redactSecrets(body);
+                    if (body.length() > 500) {
+                        body = body.substring(0, 500) + "…";
+                    }
                     log.warn("Discord webhook returned HTTP " + code
                             + (body.isBlank() ? "" : " — " + body));
                 }
             }
         } catch (Exception e) {
-            log.warn("Discord notification failed: " + e.getMessage());
+            // Exception messages can embed the request URI — and the webhook
+            // token lives in the URL path, which redactSecrets does NOT
+            // strip. Remove the exact URL first, then generic scrubbing.
+            String msg = e.getMessage() != null
+                    ? e.getMessage() : e.getClass().getSimpleName();
+            if (url != null) {
+                msg = msg.replace(url, "***");
+            }
+            msg = GitService.redactSecrets(msg);
+            if (msg.length() > 300) {
+                msg = msg.substring(0, 300) + "…";
+            }
+            log.warn("Discord notification failed: " + msg);
         }
     }
 

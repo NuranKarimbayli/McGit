@@ -113,6 +113,8 @@ config.warn.generic-branch: "&8  ветка &f{arg} &8общая для всех
 config.warn.bad-branch: "&8  &crepo.branch &8'&f{arg}&8' — недопустимое имя ветки git"
 config.warn.bad-language: "&8  &fязык &8'&f{arg}&8' — файл перевода не найден, используется en_us"
 config.warn.raw-mode: "&8  &csecrets.mode &8установлен в 'raw' — файлы коммитятся как есть; безопасно только для приватных репозиториев. Уже записанные в историю секреты очистить нельзя."
+config.warn.bad-secrets-mode: "&8  &csecrets.mode &8'&f{arg}&8' — недопустимое значение ('strict' или 'raw'), используется strict"
+config.warn.bad-auto-mode: "&8  git.auto-backup-mode &8'&f{arg}&8' — недопустимое значение ('debounced' или 'interval'), используется debounced"
 dryrun.header: "&6&lMcGit &8— &7пробный запуск (ничего не закоммичено и не отправлено):"
 dryrun.no-repo: "&7Репозиторий git ещё не создан — сначала выполните &fобычный backup&7, затем повторите."
 dryrun.clean: "&aНечего коммитить — рабочая копия совпадает с HEAD."

@@ -878,10 +878,63 @@ public final class GitService implements Closeable {
      * The window between merge and abort is milliseconds on the git thread.
      */
     private void abortMerge() {
+        // reset --hard writes INDEX content to the worktree — but in STRICT
+        // mode the index holds SCRUBBED blobs while the worktree holds the
+        // raw files. A blind reset would overwrite live configs
+        // (server.properties rcon.password, plugin secrets, …) with
+        // redacted placeholders. Snapshot locally-modified worktree files
+        // first and write them back afterwards — same carry-over idea as
+        // the branch-switch fallback in ensureBranch.
+        Map<String, byte[]> saved = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
+        try {
+            Status st = git.status().call();
+            java.util.Set<String> conflicts =
+                    new java.util.HashSet<>(st.getConflicting());
+            for (String rel : st.getModified()) {
+                if (conflicts.contains(rel)) {
+                    continue; // conflicted paths are reset to HEAD on purpose
+                }
+                Path f = workDir.resolve(rel).normalize();
+                if (!f.startsWith(workDir) || !Files.isRegularFile(f)) {
+                    continue;
+                }
+                try {
+                    if (Files.size(f) <= SCRUB_MAX_FILE_BYTES) {
+                        saved.put(rel, Files.readAllBytes(f));
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+            missing.addAll(st.getMissing());
+        } catch (Exception e) {
+            log.warn("Could not snapshot worktree before merge abort: "
+                    + e.getMessage());
+        }
         try {
             git.reset().setMode(ResetCommand.ResetType.HARD).call();
         } catch (Exception e) {
             log.warn("Merge abort (reset) failed: " + e.getMessage());
+        }
+        for (Map.Entry<String, byte[]> e : saved.entrySet()) {
+            try {
+                Path f = workDir.resolve(e.getKey()).normalize();
+                if (f.getParent() != null) {
+                    Files.createDirectories(f.getParent());
+                }
+                Files.write(f, e.getValue());
+            } catch (IOException ex) {
+                log.warn("Could not restore " + e.getKey()
+                        + " after merge abort: " + ex.getMessage());
+            }
+        }
+        // Worktree-deleted files must stay deleted — reset --hard would
+        // otherwise resurrect them from HEAD.
+        for (String rel : missing) {
+            try {
+                Files.deleteIfExists(workDir.resolve(rel).normalize());
+            } catch (IOException ignored) {
+            }
         }
         Path gitDir = workDir.resolve(".git");
         for (String name : new String[]{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE"}) {
@@ -994,6 +1047,12 @@ public final class GitService implements Closeable {
             }
 
             byte[] oldBytes = headBlob(repo, headTree, path);
+            if (oldBytes == null) {
+                // HEAD blob exceeds the diff cap — summarize without content
+                // rather than allocating the whole old blob in memory.
+                diffs.add(new FileDiff(path, kind, -1, -1, false));
+                continue;
+            }
             byte[] newBytes = Files.isRegularFile(file) ? readWithRetry(file) : new byte[0];
             if (scrubEligible) {
                 newBytes = scrubber.scrub(path, newBytes);
@@ -1062,7 +1121,11 @@ public final class GitService implements Closeable {
         return String.join("\n", paths);
     }
 
-    /** Bytes of {@code path} in the HEAD tree, or empty when absent/unborn. */
+    /**
+     * Bytes of {@code path} in the HEAD tree, empty when absent/unborn, or
+     * {@code null} when the blob exceeds {@link #DIFF_MAX_BYTES} — callers
+     * must treat null as "too large to diff".
+     */
     private static byte[] headBlob(Repository repo, ObjectId headTree, String path)
             throws IOException {
         if (headTree == null) {
@@ -1073,6 +1136,9 @@ public final class GitService implements Closeable {
                 return new byte[0];
             }
             ObjectLoader loader = repo.open(walk.getObjectId(0));
+            if (loader.getSize() > DIFF_MAX_BYTES) {
+                return null;
+            }
             return loader.getCachedBytes();
         }
     }

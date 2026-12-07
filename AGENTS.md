@@ -443,3 +443,44 @@ response with ready-to-paste SpigotMC texts:
   depth so the token can never be staged even when `plugins/` is tracked
   or `secrets.mode: raw`. Bare `token.local` (no slash) already matched
   any depth; `**/` makes custom/nested `token.file` names safe too.
+
+## M19 additions (v0.3.16, deep audit fixes)
+
+- `GitService.abortMerge` no longer blind `reset --hard`s: STRICT mode
+  leaves scrubbed files dirty in the worktree, so the reset would have
+  overwritten live configs (rcon.password etc.) with redacted blobs.
+  It snapshots non-conflicted modified files first and writes them back —
+  same carry-over pattern as `checkoutCarryingLocalChanges`.
+- `GitService.headBlob` returns null for blobs > DIFF_MAX_BYTES (was an
+  unbounded read — a large-then-truncated file could allocate the whole
+  old blob in `diffPreview`).
+- `McGitCore.restore` computes the `restore-<stamp>` dir name ON the git
+  thread (single-threaded executor serializes it) — two concurrent
+  restores in the same second can no longer pick the same dir.
+- `CommandRouter` `--dry-run` is boundary-only (first/last arg):
+  `commit -m "fix --dry-run bug"` keeps the token in the message instead
+  of silently becoming a dry run.
+- `McGitConfigLoader` reports invalid `secrets.mode` / `git.auto-backup-mode`
+  values via `LoadResult.warnings` → `McGitCore.loadWarnings` →
+  `configWarnings()` (keys `config.warn.bad-secrets-mode` /
+  `bad-auto-mode` in all 4 locales). Previously they silently fell back.
+- `McGitCore.backupConfigError` rejects invalid `repo.branch` names and
+  unsupported `repo.url` schemes BEFORE busy-flag/world-save/git init —
+  backups fail fast with a clear message.
+- Token file reads are contained: `pluginTokenFile`/`rootFile` normalize
+  and require `startsWith` their root — `token.file: "../x"` or absolute
+  paths are ignored (can't exfiltrate arbitrary files as credentials).
+- `suggestPaths` filters `.git` case-insensitively (Windows `.Git` dirs).
+- Bukkit: plugin.yml `permission:` removed — the `mcgit.use` gate lives
+  in `McGitCommand.onCommand`/`onTabComplete` so `mcgit.admin` implies it.
+  Alias `Command`s get NO `setPermission` for the same reason.
+  `syncAliases`/`unregisterAliases` keep `registeredAliases` entries on
+  partial failure so aliases can't leak; `disabled` flag + `reloadInProgress`
+  guard reload-after-shutdown (same pattern in Velocity + Bungee).
+- Velocity `register` throws on taken aliases → caught+warned; Bungee
+  `registerCommand` SILENTLY OVERRIDES — adapters now check
+  `getPluginManager().getCommands()` / Velocity's manager first and skip
+  collisions.
+- `DiscordNotifier.post` scrubs the response body (cap 500) and strips
+  the literal webhook URL from exception messages before logging — the
+  URL path embeds the webhook token which `redactSecrets` doesn't cover.

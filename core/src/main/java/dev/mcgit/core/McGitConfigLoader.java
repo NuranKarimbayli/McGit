@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +38,7 @@ public final class McGitConfigLoader {
         if (Files.notExists(configFile)) {
             Files.createDirectories(configFile.getParent());
             writeDefault(configFile);
-            return new LoadResult(McGitConfig.defaults(), true, false);
+            return new LoadResult(McGitConfig.defaults(), true, false, List.of());
         }
         Map<String, Object> root;
         try (InputStream in = Files.newInputStream(configFile)) {
@@ -69,7 +70,8 @@ public final class McGitConfigLoader {
             deepMerge(root, local);
             localApplied = true;
         }
-        return new LoadResult(parse(root), false, localApplied);
+        List<McGitCore.ConfigWarning> warnings = new ArrayList<>();
+        return new LoadResult(parse(root, warnings), false, localApplied, warnings);
     }
 
     /**
@@ -115,7 +117,8 @@ public final class McGitConfigLoader {
         return (Map<String, Object>) raw;
     }
 
-    private static McGitConfig parse(Map<String, Object> root) {
+    private static McGitConfig parse(Map<String, Object> root,
+                                     List<McGitCore.ConfigWarning> warnings) {
         McGitConfig.Builder b = McGitConfig.builder();
 
         Map<String, Object> repo = section(root, "repo");
@@ -132,9 +135,17 @@ public final class McGitConfigLoader {
         b.credentialUsername(str(git, "credential-username", "x-access-token"));
         String autoMode = str(git, "auto-backup-mode", "debounced").trim()
                 .toLowerCase(java.util.Locale.ROOT);
-        b.autoBackupMode(autoMode.equals("interval")
-                ? McGitConfig.AutoBackupMode.INTERVAL
-                : McGitConfig.AutoBackupMode.DEBOUNCED);
+        if (autoMode.equals("interval")) {
+            b.autoBackupMode(McGitConfig.AutoBackupMode.INTERVAL);
+        } else if (autoMode.equals("debounced")) {
+            b.autoBackupMode(McGitConfig.AutoBackupMode.DEBOUNCED);
+        } else {
+            // Unknown value silently fell back to debounced before — surface it.
+            warnings.add(new McGitCore.ConfigWarning("bad-auto-mode", autoMode,
+                    "git.auto-backup-mode '" + autoMode + "' is not 'debounced'"
+                            + " or 'interval' — using debounced"));
+            b.autoBackupMode(McGitConfig.AutoBackupMode.DEBOUNCED);
+        }
         // Clamp: negative values would crash platform schedulers at enable.
         b.autoBackupIntervalMinutes(Math.max(0, intVal(git, "auto-backup-interval-minutes", 0)));
         // Check cadence must stay >= 1 min — schedulers can't run faster.
@@ -168,6 +179,10 @@ public final class McGitConfigLoader {
         try {
             b.secretsMode(McGitConfig.SecretsMode.valueOf(mode.trim().toUpperCase()));
         } catch (IllegalArgumentException e) {
+            warnings.add(new McGitCore.ConfigWarning("bad-secrets-mode",
+                    mode.trim(),
+                    "secrets.mode '" + mode.trim() + "' is not 'strict' or 'raw'"
+                            + " — using strict"));
             b.secretsMode(McGitConfig.SecretsMode.STRICT);
         }
         for (Object p : list(secrets, "extra-key-patterns")) {
@@ -380,6 +395,7 @@ public final class McGitConfigLoader {
     }
 
     public record LoadResult(McGitConfig config, boolean created,
-                             boolean localOverridesApplied) {
+                             boolean localOverridesApplied,
+                             List<McGitCore.ConfigWarning> warnings) {
     }
 }

@@ -115,6 +115,8 @@ config.warn.generic-branch: "&8  branch &f{arg} &8is a shared default — set a 
 config.warn.bad-branch: "&8  &crepo.branch &8'&f{arg}&8' is not a valid git branch name"
 config.warn.bad-language: "&8  language &8'&f{arg}&8' has no matching language file — falling back to en_us"
 config.warn.raw-mode: "&8  &csecrets.mode &8is 'raw' — files are committed verbatim; only safe for private repos. Scrubbing cannot clean git history retroactively."
+config.warn.bad-secrets-mode: "&8  &csecrets.mode &8'&f{arg}&8' is not 'strict' or 'raw' — using strict"
+config.warn.bad-auto-mode: "&8  git.auto-backup-mode &8'&f{arg}&8' is not 'debounced' or 'interval' — using debounced"
 dryrun.header: "&6&lMcGit &8— &7dry run (nothing committed or pushed):"
 dryrun.no-repo: "&7No git repository yet — run &fa real backup &7first, then preview again."
 dryrun.clean: "&aNothing to commit — the worktree matches HEAD."

@@ -53,6 +53,8 @@ public final class McGitBukkitPlugin extends JavaPlugin {
     /** Alias name → the Command instance we registered (for safe removal). */
     private final Map<String, Command> registeredAliases = new java.util.LinkedHashMap<>();
     private final AtomicBoolean reloadInProgress = new AtomicBoolean();
+    /** Set by {@link #onDisable} — a queued reload rebuild must not resurrect the core. */
+    private volatile boolean disabled;
 
     @Override
     public void onEnable() {
@@ -164,6 +166,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        disabled = true;
         if (autoBackupTask != null) {
             autoBackupTask.cancel();
             autoBackupTask = null;
@@ -243,17 +246,40 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                         getLogger().warning("Error while closing McGit core: " + t);
                     }
                 })
-                .thenRun(() -> Sync.run(this, () -> {
-                    try {
-                        rebuildCore();
-                        result.complete(null);
-                    } catch (Exception e) {
-                        getLogger().warning("McGit reload failed: " + e);
-                        result.completeExceptionally(e);
-                    } finally {
+                .thenRun(() -> {
+                    if (disabled) {
+                        // Server stopped while the old core was closing —
+                        // rebuilding now would leak a live git thread and
+                        // schedulers on a disabled plugin.
                         reloadInProgress.set(false);
+                        result.completeExceptionally(new IllegalStateException(
+                                "McGit is disabled"));
+                        return;
                     }
-                }));
+                    try {
+                        Sync.run(this, () -> {
+                            try {
+                                if (disabled) {
+                                    result.completeExceptionally(
+                                            new IllegalStateException("McGit is disabled"));
+                                    return;
+                                }
+                                rebuildCore();
+                                result.complete(null);
+                            } catch (Exception e) {
+                                getLogger().warning("McGit reload failed: " + e);
+                                result.completeExceptionally(e);
+                            } finally {
+                                reloadInProgress.set(false);
+                            }
+                        });
+                    } catch (RuntimeException e) {
+                        // Scheduler rejected the task (plugin disabling) —
+                        // complete the future instead of hanging the caller.
+                        reloadInProgress.set(false);
+                        result.completeExceptionally(e);
+                    }
+                });
         return result;
     }
 
@@ -458,7 +484,9 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                         return executor.onTabComplete(sender, this, label, args);
                     }
                 };
-                cmd.setPermission("mcgit.use");
+                // No setPermission: the base mcgit.use gate lives in
+                // McGitCommand so mcgit.admin satisfies it too (admin
+                // implies every node, including the command gate itself).
                 register.invoke(map, "mcgit", cmd);
                 registeredAliases.put(alias, cmd);
             }
@@ -497,10 +525,12 @@ public final class McGitBukkitPlugin extends JavaPlugin {
                     known.remove("mcgit:" + alias);
                 }
             }
+            // Clear only on success — if removal threw partway, keep the
+            // entries so the next syncAliases retries unregistering the
+            // aliases that DID get registered (otherwise they leak).
+            registeredAliases.clear();
         } catch (Exception e) {
             getLogger().fine("Alias unregister skipped: " + e.getMessage());
-        } finally {
-            registeredAliases.clear();
         }
     }
 

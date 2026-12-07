@@ -198,7 +198,9 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
 
     @Override
     public boolean hasPermission(CommandSender sender) {
-        return sender.hasPermission("mcgit.use");
+        // mcgit.admin satisfies the base gate too — admin implies every node.
+        return sender.hasPermission(McGitPermissions.USE)
+                || sender.hasPermission(McGitPermissions.ADMIN);
     }
 
     /** Node check where {@code mcgit.admin} satisfies every requirement. */
@@ -213,6 +215,9 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
      */
     @Override
     public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
+        if (!hasPermission(sender)) {
+            return java.util.List.of();
+        }
         // /mcgit backup <path> — filesystem completion under the proxy root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(sender, McGitPermissions.BACKUP)) {

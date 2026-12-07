@@ -113,6 +113,8 @@ config.warn.generic-branch: "&8  &f{arg} &8dalı ortak bir varsayılan — sunuc
 config.warn.bad-branch: "&8  &crepo.branch &8'&f{arg}&8' geçerli bir git dal adı değil"
 config.warn.bad-language: "&8  &f{arg} &8dili için dil dosyası yok — en_us kullanılıyor"
 config.warn.raw-mode: "&8  &csecrets.mode &8'raw' — dosyalar olduğu gibi commit'lenir; yalnızca özel depolar için güvenli. Git geçmişindeki sırları geriye dönük temizleyemezsiniz."
+config.warn.bad-secrets-mode: "&8  &csecrets.mode &8'&f{arg}&8' geçerli değil ('strict' veya 'raw') — strict kullanılıyor"
+config.warn.bad-auto-mode: "&8  git.auto-backup-mode &8'&f{arg}&8' geçerli değil ('debounced' veya 'interval') — debounced kullanılıyor"
 dryrun.header: "&6&lMcGit &8— &7deneme çalıştırması (hiçbir şey commit'lenmedi veya gönderilmedi):"
 dryrun.no-repo: "&7Henüz git deposu yok — önce &fgerçek bir yedek &7çalıştırın, sonra tekrar deneyin."
 dryrun.clean: "&aCommit'lenecek bir şey yok — çalışma kopyası HEAD ile aynı."

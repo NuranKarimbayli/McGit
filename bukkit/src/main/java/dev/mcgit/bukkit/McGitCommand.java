@@ -52,6 +52,13 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command,
                              @NotNull String label, @NotNull String[] args) {
+        // Base gate: plugin.yml carries no static permission so that
+        // mcgit.admin satisfies mcgit.use here (admin implies every node).
+        if (!hasPermission(sender, McGitPermissions.USE)) {
+            tell(sender, m().t("command.no-permission", "node", McGitPermissions.USE));
+            plugin.playErrorSound(sender);
+            return true;
+        }
         McGitCore core = plugin.core();
         if (core == null || !core.isStarted()) {
             tell(sender, m().t("command.not-running"));
@@ -300,6 +307,9 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
     @Override
     public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                                 @NotNull String label, @NotNull String[] args) {
+        if (!hasPermission(sender, McGitPermissions.USE)) {
+            return List.of();
+        }
         // /mcgit backup <path> — filesystem completion under the server root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(sender, McGitPermissions.BACKUP)) {

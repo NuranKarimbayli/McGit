@@ -242,6 +242,20 @@ class CommandRouterTest {
     }
 
     @Test
+    void dryRunFlagOnlyHonoredAtArgumentBoundary() {
+        // Flag first after the subcommand.
+        CommandRouter.Route first = parse("backup", "--dry-run", "plugins/x");
+        assertTrue(first.dryRun());
+        assertEquals("plugins/x", first.arg());
+
+        // Flag in the middle of a commit message is message text, not a flag —
+        // otherwise 'commit -m "fix --dry-run bug"' would silently dry-run.
+        CommandRouter.Route mid = parse("commit", "-m", "\"fix", "--dry-run", "bug\"");
+        assertFalse(mid.dryRun());
+        assertEquals("fix --dry-run bug", mid.message());
+    }
+
+    @Test
     void permissionMappingCoversNewSubcommands() {
         assertEquals(McGitPermissions.BACKUP, McGitPermissions.requiredNode("commit"));
         assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));

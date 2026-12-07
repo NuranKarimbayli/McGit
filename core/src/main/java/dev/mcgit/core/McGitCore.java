@@ -60,6 +60,8 @@ public final class McGitCore implements Closeable {
     private final java.util.Set<CompletableFuture<?>> pendingGit =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile BackupResult lastResult;
+    /** Non-fatal problems reported by the config loader (bad enum values). */
+    private volatile List<ConfigWarning> loadWarnings = List.of();
     private final java.util.List<BackupListener> backupListeners =
             new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Trigger/stats of the in-flight or most recent backup (single backup at a time). */
@@ -151,6 +153,8 @@ public final class McGitCore implements Closeable {
         }
         McGitConfigLoader.LoadResult loaded = McGitConfigLoader.loadOrCreate(configFile);
         this.config = loaded.config();
+        this.loadWarnings = loaded.warnings() == null
+                ? List.of() : List.copyOf(loaded.warnings());
         if (loaded.localOverridesApplied()) {
             logger.info("Applied overrides from secrets.local.yml.");
         }
@@ -219,7 +223,10 @@ public final class McGitCore implements Closeable {
      * (covers startup AND reload) and by adapters to warn the reload issuer.
      */
     public List<ConfigWarning> configWarnings() {
-        List<ConfigWarning> out = new ArrayList<>();
+        // Loader-reported problems (invalid enum values that fell back to a
+        // default) come first — they describe the file as written, before
+        // the semantic checks below run on the parsed config.
+        List<ConfigWarning> out = new ArrayList<>(loadWarnings);
         McGitConfig cfg = config;
         if (cfg == null) {
             return out;
@@ -362,6 +369,12 @@ public final class McGitCore implements Closeable {
                     }
                     GitService git = gitService();
                     git.open(false, null);
+                    // Same ignore management a real backup performs, so the
+                    // preview reflects exactly what would be committed.
+                    McGitConfig cfg = config;
+                    if (cfg != null) {
+                        IgnoreManager.ensure(serverRoot, cfg);
+                    }
                     int before = scrubber != null ? scrubber.redactionCount() : 0;
                     List<GitService.FileDiff> diffs =
                             git.diffPreview(scrubber, scope);
@@ -749,14 +762,16 @@ public final class McGitCore implements Closeable {
                     // Private repos reject anonymous fetches — reuse the
                     // push credentials when a token is configured, otherwise
                     // dashboard tips stay stale forever.
-                    String token = cfg != null ? resolveToken(cfg) : null;
-                    org.eclipse.jgit.transport.CredentialsProvider creds =
-                            token != null
-                                    ? new org.eclipse.jgit.transport
-                                            .UsernamePasswordCredentialsProvider(
-                                            cfg.credentialUsername, token)
-                                    : null;
-                    git.fetchRemote(wanted, creds);
+                    if (!wanted.isEmpty()) {
+                        String token = cfg != null ? resolveToken(cfg) : null;
+                        org.eclipse.jgit.transport.CredentialsProvider creds =
+                                token != null
+                                        ? new org.eclipse.jgit.transport
+                                                .UsernamePasswordCredentialsProvider(
+                                                cfg.credentialUsername, token)
+                                        : null;
+                        git.fetchRemote(wanted, creds);
+                    }
 
                     java.util.List<DashboardNode> nodes = new java.util.ArrayList<>();
                     if (localBranch != null) {
@@ -888,25 +903,29 @@ public final class McGitCore implements Closeable {
             return CompletableFuture.completedFuture(
                     GitService.RestoreResult.fail("core not running"));
         }
-        String stamp = java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        // Two restores within the same second would collide on the stamp —
-        // suffix until a free directory name is found.
-        Path stampTarget = serverRoot.resolve("backups").resolve("restore-" + stamp);
-        for (int i = 1; Files.exists(stampTarget); i++) {
-            stampTarget = serverRoot.resolve("backups")
-                    .resolve("restore-" + stamp + "-" + i);
-        }
-        Path finalTarget = stampTarget;
         try {
             return submitGit(() -> {
                 try {
                     if (!Files.isDirectory(serverRoot.resolve(".git"))) {
                         return GitService.RestoreResult.fail("no git repository yet");
                     }
+                    // Stamp + uniqueness check run on the git thread: the
+                    // single-threaded executor serializes restores, so two
+                    // concurrent /mcgit restore calls can't pick the same
+                    // second-resolution directory name (the old caller-side
+                    // check raced exactly that way).
+                    String stamp = java.time.LocalDateTime.now()
+                            .format(java.time.format.DateTimeFormatter
+                                    .ofPattern("yyyyMMdd-HHmmss"));
+                    Path stampTarget = serverRoot.resolve("backups")
+                            .resolve("restore-" + stamp);
+                    for (int i = 1; Files.exists(stampTarget); i++) {
+                        stampTarget = serverRoot.resolve("backups")
+                                .resolve("restore-" + stamp + "-" + i);
+                    }
                     GitService git = gitService();
                     git.open(false, null);
-                    GitService.RestoreResult r = git.restoreTo(ref, finalTarget);
+                    GitService.RestoreResult r = git.restoreTo(ref, stampTarget);
                     if (r.ok()) {
                         pruneRestoreDirs();
                     }
@@ -1086,7 +1105,8 @@ public final class McGitCore implements Closeable {
         String dirPrefix = slash >= 0 ? p.substring(0, slash + 1) : "";
         try (java.util.stream.Stream<Path> stream = Files.list(base)) {
             return stream
-                    .filter(path -> !path.getFileName().toString().equals(".git"))
+                    .filter(path -> !path.getFileName().toString()
+                            .equalsIgnoreCase(".git"))
                     .map(path -> {
                         String name = path.getFileName().toString();
                         return dirPrefix + name + (Files.isDirectory(path) ? "/" : "");
@@ -1273,7 +1293,12 @@ public final class McGitCore implements Closeable {
         if (fromPlugin != null) {
             return fromPlugin;
         }
-        return readTokenFile(serverRoot.resolve(cfg.tokenFile));
+        // Legacy server-root fallback — normalized + contained so a
+        // misconfigured token.file ("../x", absolute path) can't make us
+        // read an arbitrary file off disk and send it as a credential.
+        Path root = serverRoot.toAbsolutePath().normalize();
+        Path rootFile = root.resolve(cfg.tokenFile).normalize();
+        return rootFile.startsWith(root) ? readTokenFile(rootFile) : null;
     }
 
     /**
@@ -1311,6 +1336,17 @@ public final class McGitCore implements Closeable {
                     cfg.repoUrl.trim().replaceAll("\\s+", " "));
             return "unsupported repo.url scheme — expected http(s)://, git://, ssh:// or file://: "
                     + (url.length() > 120 ? url.substring(0, 120) + "…" : url);
+        }
+        // An invalid branch name fails deep inside JGit with cryptic errors
+        // (or worse, produces a malformed push refspec) — reject it up front.
+        String branch = cfg.branch == null ? "" : cfg.branch.trim();
+        if (branch.isEmpty()) {
+            return "repo.branch is empty in " + configFile;
+        }
+        if (!GitService.isValidTagName(branch)) {
+            String shown = branch.length() > 60 ? branch.substring(0, 60) + "…" : branch;
+            return "repo.branch '" + shown + "' is not a valid git branch name — fix it in "
+                    + configFile;
         }
         return null;
     }

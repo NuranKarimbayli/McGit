@@ -115,6 +115,8 @@ config.warn.generic-branch: "&8  la rama &f{arg} &8es un valor compartido — de
 config.warn.bad-branch: "&8  &crepo.branch &8'&f{arg}&8' no es un nombre de rama git válido"
 config.warn.bad-language: "&8  el &fidoma &8'&f{arg}&8' no tiene archivo de idioma — se usará en_us"
 config.warn.raw-mode: "&8  &csecrets.mode &8está en 'raw' — los archivos se confirman tal cual; solo seguro en repositorios privados. La limpieza no puede borrar el historial de git."
+config.warn.bad-secrets-mode: "&8  &csecrets.mode &8'&f{arg}&8' no es 'strict' ni 'raw' — se usará strict"
+config.warn.bad-auto-mode: "&8  git.auto-backup-mode &8'&f{arg}&8' no es 'debounced' ni 'interval' — se usará debounced"
 dryrun.header: "&6&lMcGit &8— &7ejecución de prueba (nada confirmado ni enviado):"
 dryrun.no-repo: "&7Aún no hay repositorio git — ejecuta primero una &fcopia real&7 y vuelve a intentarlo."
 dryrun.clean: "&aNada que confirmar — el árbol de trabajo coincide con HEAD."

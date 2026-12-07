@@ -755,4 +755,121 @@ class McGitCoreTest {
                 "token.local must never enter the commit pipeline: " + diffs);
         core.close();
     }
+
+    // ---- loader warnings (invalid enum values) ----
+
+    @Test
+    void configWarningsFlagsInvalidSecretsMode() throws Exception {
+        McGitCore core = startedCore(writeConfig("secrets:\n  mode: bogus\n"));
+        List<McGitCore.ConfigWarning> ws = core.configWarnings();
+        assertTrue(ws.stream().anyMatch(w -> w.key().equals("bad-secrets-mode")),
+                "expected bad-secrets-mode warning: " + ws);
+        // The fallback is strict — the dangerous direction is covered too.
+        assertEquals(McGitConfig.SecretsMode.STRICT, core.config().secretsMode);
+        core.close();
+    }
+
+    @Test
+    void configWarningsFlagsInvalidAutoBackupMode() throws Exception {
+        // Two-space indent continues the git: block from writeConfig().
+        McGitCore core = startedCore(writeConfig("  auto-backup-mode: bogus\n"));
+        List<McGitCore.ConfigWarning> ws = core.configWarnings();
+        assertTrue(ws.stream().anyMatch(w -> w.key().equals("bad-auto-mode")),
+                "expected bad-auto-mode warning: " + ws);
+        assertEquals(McGitConfig.AutoBackupMode.DEBOUNCED,
+                core.config().autoBackupMode);
+        core.close();
+    }
+
+    // ---- backup pre-flight validation ----
+
+    @Test
+    void backupFailsFastOnInvalidBranchName() throws Exception {
+        Path cfg = serverRoot.resolve("plugins/McGit/mcgit.yml");
+        Files.createDirectories(cfg.getParent());
+        Files.writeString(cfg, """
+                repo:
+                  url: "https://example.invalid/repo.git"
+                  branch: "bad branch"
+                git:
+                  auto-push: false
+                """);
+        McGitCore core = startedCore(cfg);
+        seedChange();
+
+        BackupResult r = core.backupNow().get(10, TimeUnit.SECONDS);
+        assertEquals(BackupResult.Status.FAILED, r.status());
+        assertTrue(r.detail() != null && r.detail().contains("branch"),
+                "expected branch validation error, got: " + r.detail());
+        // Must fail BEFORE any git work — no repository should be created.
+        assertFalse(Files.isDirectory(serverRoot.resolve(".git")),
+                "invalid branch must not initialize a repository");
+        core.close();
+    }
+
+    // ---- tab-completion safety ----
+
+    @Test
+    void suggestPathsSkipsGitDirCaseInsensitively() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        // Windows filesystems are case-insensitive: a stray ".Git" dir must
+        // be hidden from completion exactly like a real ".git".
+        Files.createDirectories(serverRoot.resolve(".Git/objects"));
+        Files.writeString(serverRoot.resolve("visible.txt"), "x\n");
+
+        List<String> all = core.suggestPaths("");
+        assertTrue(all.stream().noneMatch(s -> s.toLowerCase().contains(".git")),
+                ".git variants must never be suggested: " + all);
+        assertTrue(all.contains("visible.txt"), "regular files still suggested: " + all);
+        core.close();
+    }
+
+    @Test
+    void resolveTokenRejectsPathTraversal() throws Exception {
+        Path cfg = serverRoot.resolve("plugins/McGit/mcgit.yml");
+        Files.createDirectories(cfg.getParent());
+        Files.writeString(cfg, """
+                repo:
+                  url: "https://example.invalid/repo.git"
+                token:
+                  env-var: "MCGIT_TEST_DEFINITELY_UNSET"
+                  file: "../escape.token"
+                git:
+                  auto-push: false
+                """);
+        // A token file OUTSIDE the allowed roots must never be read.
+        Files.writeString(serverRoot.resolve("..").resolve("escape.token"),
+                "ghp_escape\n");
+        Files.writeString(serverRoot.resolve("plugins").resolve("escape.token"),
+                "ghp_escape2\n");
+
+        McGitCore core = startedCore(cfg);
+        assertNull(core.resolveToken(core.config()),
+                "token.file traversal outside plugin dir and server root must be ignored");
+        core.close();
+    }
+
+    // ---- concurrent restores ----
+
+    /**
+     * The same-second stamp collision the sequential test can't hit: two
+     * restores submitted back-to-back must still land in distinct dirs —
+     * the uniqueness check runs serialized on the git thread.
+     */
+    @Test
+    void concurrentRestoresGetUniqueDirs() throws Exception {
+        McGitCore core = startedCore(writeConfig(""));
+        seedChange();
+        core.backupNow().get(10, TimeUnit.SECONDS);
+
+        var f1 = core.restore("HEAD");
+        var f2 = core.restore("HEAD");
+        var r1 = f1.get(10, TimeUnit.SECONDS);
+        var r2 = f2.get(10, TimeUnit.SECONDS);
+        assertTrue(r1.ok(), r1.detail());
+        assertTrue(r2.ok(), r2.detail());
+        assertNotEquals(r1.dir(), r2.dir(),
+                "concurrent restores must not share a staging dir");
+        core.close();
+    }
 }

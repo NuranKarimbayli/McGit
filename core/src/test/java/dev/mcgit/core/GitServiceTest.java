@@ -1230,4 +1230,115 @@ class GitServiceTest {
             git.close();
         }
     }
+
+    // ---- merge-conflict abort must not corrupt the live worktree ----
+
+    /**
+     * STRICT mode leaves every scrubbed file "dirty" in the worktree (raw
+     * bytes vs redacted index blob). When push recovery hits a merge
+     * CONFLICT and aborts via reset --hard, that reset must not overwrite
+     * the raw worktree files with the redacted blobs — otherwise live
+     * configs (rcon.password etc.) lose their secrets on disk.
+     */
+    @Test
+    void mergeConflictAbortPreservesScrubbedWorktreeFiles(
+            @TempDir Path cloneDir) throws Exception {
+        seedServerFiles();
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        Git bare = Git.init().setBare(true).setDirectory(bareDir.toFile()).call();
+        bare.close();
+        String remoteUrl = bareDir.toUri().toString();
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+
+        // Server A: baseline commit + push.
+        GitService gitA = new GitService(workDir, QUIET);
+        gitA.open(true, "servers/shared");
+        gitA.ensureBranch("servers/shared");
+        gitA.commitAll("baseline", "A", "a@a", scrubber);
+        assertTrue(gitA.push(remoteUrl, "servers/shared", "u", "t").ok());
+
+        // "Clone" to a second worktree and push a conflicting change to
+        // plugins/WorldEdit/config.yml (untouched by server.properties).
+        try (Git gitB = Git.init().setDirectory(cloneDir.toFile()).call()) {
+            var config = gitB.getRepository().getConfig();
+            config.setString("remote", "origin", "url", remoteUrl);
+            config.setString("remote", "origin", "fetch",
+                    "+refs/heads/*:refs/remotes/origin/*");
+            config.save();
+            gitB.fetch().setRemote("origin").call();
+            gitB.checkout().setName("servers/shared")
+                    .setStartPoint("refs/remotes/origin/servers/shared")
+                    .setCreateBranch(true).call();
+        }
+        Files.writeString(cloneDir.resolve("plugins/WorldEdit/config.yml"),
+                "some: B\n");
+        IgnoreManager.ensure(cloneDir, McGitConfig.defaults());
+        GitService svcB = new GitService(cloneDir, QUIET);
+        svcB.open(false, null);
+        svcB.ensureIdentity("B", "b@b");
+        svcB.commitAll("remote change", "B", "b@b",
+                new SecretsScrubber(McGitConfig.defaults()));
+        assertTrue(svcB.push(remoteUrl, "servers/shared", "u", "t").ok());
+        svcB.close();
+
+        // Server A commits a conflicting edit to the same file. Its
+        // server.properties still holds the RAW rcon.password in the
+        // worktree while the index/HEAD blob is redacted.
+        Files.writeString(workDir.resolve("plugins/WorldEdit/config.yml"),
+                "some: A\n");
+        gitA.commitAll("local change", "A", "a@a", scrubber);
+
+        GitService.PushResult recovered = gitA.pushWithRecovery(
+                remoteUrl, "servers/shared", "u", "t");
+        assertFalse(recovered.ok(), "conflicting merge must be reported");
+        assertTrue(recovered.detail().contains("conflict"),
+                recovered.detail());
+
+        // The abort's hard reset must not have leaked redacted blobs into
+        // the live worktree.
+        String props = Files.readString(workDir.resolve("server.properties"));
+        assertTrue(props.contains("rcon.password=sup3rsecret"),
+                "worktree secret was overwritten by the merge abort: " + props);
+        // Conflicted file is back at our HEAD content, merge state gone.
+        // (JGit may check out CRLF on Windows — compare normalized.)
+        assertEquals("some: A\n", Files.readString(
+                workDir.resolve("plugins/WorldEdit/config.yml"))
+                .replace("\r\n", "\n"));
+        gitA.close();
+    }
+
+    /**
+     * A file committed large and later truncated must not make diffPreview
+     * allocate the whole old blob — oversized HEAD blobs are summarized
+     * with -1 line counts like oversized worktree files.
+     */
+    @Test
+    void diffPreviewSummarizesOversizedHeadBlob() throws Exception {
+        // > 2 MB of plain text so the blob exceeds DIFF_MAX_BYTES.
+        StringBuilder sb = new StringBuilder(2_100_000);
+        for (int i = 0; i < 400_001; i++) {
+            sb.append("aaaa\n");
+        }
+        Files.writeString(workDir.resolve("big.txt"), sb.toString());
+        Files.writeString(workDir.resolve("keep.txt"), "k: v\n");
+        IgnoreManager.ensure(workDir, McGitConfig.defaults());
+
+        GitService git = new GitService(workDir, QUIET);
+        git.open(true, "servers/test");
+        git.ensureBranch("servers/test");
+        SecretsScrubber scrubber = new SecretsScrubber(McGitConfig.defaults());
+        git.commitAll("baseline", "A", "a@a", scrubber);
+
+        // Truncate the big file — the worktree side is now small, but the
+        // HEAD blob is still > 2 MB.
+        Files.writeString(workDir.resolve("big.txt"), "tiny\n");
+
+        List<GitService.FileDiff> diffs = git.diffPreview(scrubber);
+        GitService.FileDiff big = diffs.stream()
+                .filter(d -> d.path().equals("big.txt")).findFirst().orElseThrow();
+        assertEquals(-1, big.addedLines());
+        assertEquals(-1, big.removedLines());
+        git.close();
+    }
 }

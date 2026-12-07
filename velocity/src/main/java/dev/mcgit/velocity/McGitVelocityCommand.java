@@ -208,7 +208,9 @@ final class McGitVelocityCommand implements SimpleCommand {
 
     @Override
     public boolean hasPermission(@NotNull Invocation invocation) {
-        return invocation.source().hasPermission("mcgit.use");
+        // mcgit.admin satisfies the base gate too — admin implies every node.
+        return invocation.source().hasPermission(McGitPermissions.USE)
+                || invocation.source().hasPermission(McGitPermissions.ADMIN);
     }
 
     @Override

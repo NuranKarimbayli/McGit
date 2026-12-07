@@ -62,10 +62,11 @@ public final class CommandRouter {
         return switch (head) {
             case "help" -> new Route(Action.HELP, "help", null, null, null, false);
             case "backup" -> {
-                boolean dry = hasFlag(args, DRY_RUN_FLAG);
-                String[] rest = stripFlag(args, DRY_RUN_FLAG);
+                int flagAt = flagIndex(args, DRY_RUN_FLAG);
+                String[] rest = flagAt >= 0 ? removeAt(args, flagAt) : args;
                 yield new Route(Action.BACKUP, "backup",
-                        rest.length > 1 ? join(rest, 1) : null, null, null, dry);
+                        rest.length > 1 ? join(rest, 1) : null, null, null,
+                        flagAt >= 0);
             }
             case "commit" -> parseCommit(args);
             case "status" -> new Route(Action.STATUS, "status", null, null, null, false);
@@ -114,8 +115,9 @@ public final class CommandRouter {
      * tail is re-joined before quote stripping.
      */
     private static Route parseCommit(String[] args) {
-        boolean dry = hasFlag(args, DRY_RUN_FLAG);
-        String[] rest = stripFlag(args, DRY_RUN_FLAG);
+        int flagAt = flagIndex(args, DRY_RUN_FLAG);
+        boolean dry = flagAt >= 0;
+        String[] rest = flagAt >= 0 ? removeAt(args, flagAt) : args;
         if (rest.length == 1) {
             return new Route(Action.COMMIT, "commit", null, null, null, dry);
         }
@@ -135,21 +137,33 @@ public final class CommandRouter {
         return new Route(Action.COMMIT, "commit", null, message, null, dry);
     }
 
-    private static boolean hasFlag(String[] args, String flag) {
-        for (String a : args) {
-            if (flag.equalsIgnoreCase(a)) {
-                return true;
+    /**
+     * Index of {@code flag} when it appears as the FIRST or LAST argument
+     * after the subcommand, else -1. Boundary-only matching keeps the flag
+     * from being swallowed out of a free-text commit message
+     * ({@code commit -m "fix --dry-run bug"} stays a real commit) while
+     * still allowing {@code backup --dry-run x} and {@code backup x
+     * --dry-run}. A literal {@code --dry-run} inside a message is safe when
+     * quoted — the surrounding quote chars make the token not match.
+     */
+    private static int flagIndex(String[] args, String flag) {
+        if (args == null) {
+            return -1;
+        }
+        for (int i = 1; i < args.length; i++) {
+            if (flag.equalsIgnoreCase(args[i]) && (i == 1 || i == args.length - 1)) {
+                return i;
             }
         }
-        return false;
+        return -1;
     }
 
-    /** Returns {@code args} without any occurrence of {@code flag}. */
-    private static String[] stripFlag(String[] args, String flag) {
-        List<String> out = new ArrayList<>(args.length);
-        for (String a : args) {
-            if (!flag.equalsIgnoreCase(a)) {
-                out.add(a);
+    /** Returns {@code args} without the element at {@code index}. */
+    private static String[] removeAt(String[] args, int index) {
+        List<String> out = new ArrayList<>(args.length - 1);
+        for (int i = 0; i < args.length; i++) {
+            if (i != index) {
+                out.add(args[i]);
             }
         }
         return out.toArray(new String[0]);

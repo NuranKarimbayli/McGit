@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Plugin(
         id = "mcgit",
         name = "McGit",
-        version = "0.3.15",
+        version = "0.3.16",
         description = "Git-backed backup of proxy configuration",
         authors = {"Nuran"}
 )
@@ -66,6 +66,8 @@ public final class McGitVelocityPlugin {
     private McGitVelocityCommand command;
     private final java.util.List<String> registeredAliases = new java.util.ArrayList<>();
     private final AtomicBoolean reloadInProgress = new AtomicBoolean();
+    /** Set by {@link #onProxyShutdown} — a queued reload rebuild must not resurrect the core. */
+    private volatile boolean disabled;
 
     @Inject
     public McGitVelocityPlugin(ProxyServer proxy, Logger logger,
@@ -172,6 +174,7 @@ public final class McGitVelocityPlugin {
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
+        disabled = true;
         if (autoBackupTask != null) {
             autoBackupTask.cancel();
             autoBackupTask = null;
@@ -240,17 +243,38 @@ public final class McGitVelocityPlugin {
                         logger.warn("Error while closing McGit core: {}", t.toString());
                     }
                 })
-                .thenRun(() -> proxy.getScheduler().buildTask(this, () -> {
-                    try {
-                        rebuildCore();
-                        result.complete(null);
-                    } catch (Exception e) {
-                        logger.warn("McGit reload failed: {}", e.toString());
-                        result.completeExceptionally(e);
-                    } finally {
+                .thenRun(() -> {
+                    if (disabled) {
+                        // Proxy stopped while the old core was closing —
+                        // rebuilding now would leak a live git thread.
                         reloadInProgress.set(false);
+                        result.completeExceptionally(new IllegalStateException(
+                                "McGit is disabled"));
+                        return;
                     }
-                }).schedule());
+                    try {
+                        proxy.getScheduler().buildTask(this, () -> {
+                            try {
+                                if (disabled) {
+                                    result.completeExceptionally(new IllegalStateException(
+                                            "McGit is disabled"));
+                                    return;
+                                }
+                                rebuildCore();
+                                result.complete(null);
+                            } catch (Exception e) {
+                                logger.warn("McGit reload failed: {}", e.toString());
+                                result.completeExceptionally(e);
+                            } finally {
+                                reloadInProgress.set(false);
+                            }
+                        }).schedule();
+                    } catch (RuntimeException e) {
+                        // Scheduler rejected the task during shutdown.
+                        reloadInProgress.set(false);
+                        result.completeExceptionally(e);
+                    }
+                });
         return result;
     }
 

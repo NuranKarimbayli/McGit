@@ -44,6 +44,8 @@ public final class McGitBungeePlugin extends Plugin {
     private final java.util.List<net.md_5.bungee.api.plugin.Command> aliasCommands =
             new java.util.ArrayList<>();
     private final AtomicBoolean reloadInProgress = new AtomicBoolean();
+    /** Set by {@link #onDisable} — a queued reload rebuild must not resurrect the core. */
+    private volatile boolean disabled;
 
     @Override
     public void onEnable() {
@@ -142,6 +144,7 @@ public final class McGitBungeePlugin extends Plugin {
 
     @Override
     public void onDisable() {
+        disabled = true;
         if (autoBackupTask != null) {
             autoBackupTask.cancel();
             autoBackupTask = null;
@@ -195,17 +198,38 @@ public final class McGitBungeePlugin extends Plugin {
                                 "Error while closing McGit core", t);
                     }
                 })
-                .thenRun(() -> getProxy().getScheduler().schedule(this, () -> {
-                    try {
-                        rebuildCore();
-                        result.complete(null);
-                    } catch (Exception e) {
-                        getLogger().log(Level.WARNING, "McGit reload failed", e);
-                        result.completeExceptionally(e);
-                    } finally {
+                .thenRun(() -> {
+                    if (disabled) {
+                        // Proxy stopped while the old core was closing —
+                        // rebuilding now would leak a live git thread.
                         reloadInProgress.set(false);
+                        result.completeExceptionally(new IllegalStateException(
+                                "McGit is disabled"));
+                        return;
                     }
-                }, 0, TimeUnit.MILLISECONDS));
+                    try {
+                        getProxy().getScheduler().schedule(this, () -> {
+                            try {
+                                if (disabled) {
+                                    result.completeExceptionally(new IllegalStateException(
+                                            "McGit is disabled"));
+                                    return;
+                                }
+                                rebuildCore();
+                                result.complete(null);
+                            } catch (Exception e) {
+                                getLogger().log(Level.WARNING, "McGit reload failed", e);
+                                result.completeExceptionally(e);
+                            } finally {
+                                reloadInProgress.set(false);
+                            }
+                        }, 0, TimeUnit.MILLISECONDS);
+                    } catch (RuntimeException e) {
+                        // Scheduler rejected the task during shutdown.
+                        reloadInProgress.set(false);
+                        result.completeExceptionally(e);
+                    }
+                });
         return result;
     }
 
@@ -236,7 +260,19 @@ public final class McGitBungeePlugin extends Plugin {
         if (c == null) {
             return;
         }
+        java.util.Set<String> existing = new java.util.HashSet<>();
+        for (java.util.Map.Entry<String, net.md_5.bungee.api.plugin.Command> e :
+                getProxy().getPluginManager().getCommands()) {
+            existing.add(e.getKey().toLowerCase(java.util.Locale.ROOT));
+        }
         for (String alias : c.config().commandAliases) {
+            // BungeeCord's registerCommand can silently claim a name another
+            // plugin already owns — skip collisions like Velocity does.
+            if (existing.contains(alias.toLowerCase(java.util.Locale.ROOT))) {
+                getLogger().warning("Command alias /" + alias
+                        + " is already taken — skipped");
+                continue;
+            }
             net.md_5.bungee.api.plugin.Command cmd =
                     new McGitBungeeCommand(this, alias);
             getProxy().getPluginManager().registerCommand(this, cmd);

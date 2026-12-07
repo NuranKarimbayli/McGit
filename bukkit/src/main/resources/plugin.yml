@@ -9,8 +9,8 @@ commands:
   mcgit:
     description: Manage McGit backups
     usage: /mcgit <backup|commit|status|log|last|diff|ignores|doctor|dashboard|lang|tree|reload|help>
-    permission: mcgit.use
-    permission-message: §cYou do not have permission to use McGit.
+    # No static permission: the base gate is checked in code so that
+    # mcgit.admin satisfies mcgit.use (admin implies every node).
 permissions:
   mcgit.use:
     description: Allows use of the /mcgit command
