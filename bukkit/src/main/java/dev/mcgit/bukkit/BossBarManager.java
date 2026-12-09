@@ -233,21 +233,25 @@ final class BossBarManager implements BackupListener {
             return;
         }
         // ~10 updates/sec: ease toward target + refresh {elapsed} in title.
-        animator = Sync.timer(plugin, 2L, 2L, () -> {
-            if (bar == null) {
-                return;
-            }
-            if (Math.abs(progress - targetProgress) > 0.001) {
-                progress += (targetProgress - progress) * 0.15;
-                if (Math.abs(progress - targetProgress) <= 0.001) {
-                    progress = targetProgress;
+        try {
+            animator = Sync.timer(plugin, 2L, 2L, () -> {
+                if (bar == null) {
+                    return;
                 }
-            }
-            bar.setProgress(clamp(progress));
-            // Refresh title placeholders that change over time ({elapsed}).
-            BossBarConfig.Stage stage = config.stage(currentPhase);
-            bar.setTitle(render(stage.title()));
-        });
+                if (Math.abs(progress - targetProgress) > 0.001) {
+                    progress += (targetProgress - progress) * 0.15;
+                    if (Math.abs(progress - targetProgress) <= 0.001) {
+                        progress = targetProgress;
+                    }
+                }
+                bar.setProgress(clamp(progress));
+                // Refresh title placeholders that change over time ({elapsed}).
+                BossBarConfig.Stage stage = config.stage(currentPhase);
+                bar.setTitle(render(stage.title()));
+            });
+        } catch (RuntimeException e) {
+            // Plugin disabled mid-drain — nothing left to animate.
+        }
     }
 
     private void scheduleHide() {
@@ -255,10 +259,14 @@ final class BossBarManager implements BackupListener {
             hideTask.cancel();
         }
         long delayTicks = Math.max(20L, config.hideDelaySeconds * 20L);
-        hideTask = Sync.later(plugin, delayTicks, () -> {
-            cleanup();
-            stopDrainer();
-        });
+        try {
+            hideTask = Sync.later(plugin, delayTicks, () -> {
+                cleanup();
+                stopDrainer();
+            });
+        } catch (RuntimeException e) {
+            // Plugin disabled mid-drain — bar is removed by onDisable anyway.
+        }
     }
 
     /** Removes the bar, cancels tasks. Safe from any thread via Sync. */

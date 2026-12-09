@@ -104,6 +104,12 @@ final class Sync {
                 player.getScheduler().execute(plugin, r, null, 1L);
                 return;
             } catch (Throwable ignored) {
+                if (FOLIA) {
+                    // Entity retired (logged out/despawned mid-dispatch) —
+                    // there is no Bukkit#getScheduler() fallback on Folia,
+                    // so drop the player-bound work instead of crashing.
+                    return;
+                }
                 // Non-Folia Paper may not implement Entity#getScheduler —
                 // fall through to the main-thread scheduler.
             }

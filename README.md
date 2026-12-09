@@ -122,8 +122,9 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 | `/mcgit help` | `mcgit.use` | List all commands with descriptions |
 
 `tree tag` / `tree restore` also work as top-level `/mcgit tag` and
-`/mcgit restore` shorthands. Backends save all worlds before committing;
-proxies skip that step entirely.
+`/mcgit restore` shorthands. Backends save all worlds before committing
+(on Folia this step is skipped — it has no globally consistent save moment
+and persists chunks continuously); proxies skip it entirely.
 
 ### Custom commit messages
 
