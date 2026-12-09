@@ -5,12 +5,15 @@ All notable changes to McGit are documented here. Format follows
 `0.x` until the API surface (config keys, commands, permissions) is declared
 stable.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-09
 
-Live multi-platform smoke-test fixes (verified on Paper 1.21.11, Folia
-1.21.11, Velocity 3.4, Waterfall):
+**First stable production release.** McGit is now 1.0: the feature set is
+complete and the API surface (config keys, commands, permissions) is
+stable. This release ships the fixes from a full live multi-platform smoke
+test (Paper, Folia, Velocity, Waterfall against a shared git remote) plus
+the deep audit hardening of the 0.3.x series.
 
-### Fixed
+### Fixed (live smoke test)
 
 - **Folia backups aborted on world save** — `World#save()` must run on a
   ticking region thread; calling it from the command/global thread threw
@@ -25,6 +28,12 @@ Live multi-platform smoke-test fixes (verified on Paper 1.21.11, Folia
 - **Folia detection hardened** — `Sync.isFolia()` now probes for Folia's
   `TickRegionScheduler` class (absent on Paper/Spigot) instead of relying on
   scheduler API presence, which Paper also ships.
+- **`Sync.forPlayer` Folia fallback crash** — a retired entity's scheduler
+  rejection no longer falls through to `Bukkit#getScheduler()` (which does
+  not exist on Folia); the player-bound task is dropped instead.
+- **BossBar mid-drain shutdown** — `Sync.timer`/`Sync.later` calls inside
+  `BossBarManager.drain()` are now guarded against
+  `IllegalPluginAccessException` when the plugin disables mid-drain.
 
 ### Added
 
