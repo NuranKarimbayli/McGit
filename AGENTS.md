@@ -7,8 +7,12 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
 
 - Build everything: `./gradlew build`
 - Build core only: `./gradlew :core:build`
-- Run tests: `./gradlew :core:test` (JUnit 5, `useJUnitPlatform` is configured
-  in the root `build.gradle` — keep it when adding test deps)
+- Run tests: `./gradlew test` (JUnit 5, `useJUnitPlatform` is configured
+  in the root `build.gradle` — keep it when adding test deps). Core has
+  the full suite; each adapter module has descriptor/probe smoke tests
+  (plugin.yml/velocity-plugin.json contract, permission-node parity with
+  `McGitPermissions`, `@Plugin` version == project.version, `Sync` probe
+  safety, Bungee `EventHandler` stub contract).
 - Bytecode targets Java 17 via `options.release = 17` (JDK 21 toolchain works;
   no toolchain download needed).
 - IMPORTANT: Gradle 8.14.x cannot run on Java 25. If `java -version` shows 25,
@@ -21,13 +25,20 @@ commits server configs/scripts to a single GitHub repo, one branch per server.
   `RepoInfo`, `WorldSaver`, `McGitLogger`.
 - `bukkit/` — Spigot/Paper/Folia adapter: `plugin.yml` (`folia-supported:
   true`), `/mcgit` command, `WorldSaver` → per-world `save()` +
-  `Bukkit.savePlayers()`. ALL scheduler access goes through `Sync` — it
+  `Bukkit.savePlayers()` — SKIPPED entirely on Folia (`Sync.isFolia()`):
+  `World#save()` requires a ticking region thread and there is no globally
+  consistent save moment; Folia persists chunks continuously and `world*/`
+  is gitignored anyway. ALL scheduler access goes through `Sync` — it
   probes `Bukkit.getGlobalRegionScheduler()` once (absent on Spigot →
-  classic `BukkitScheduler` fallback). On Folia: global work (timers,
-  world saves, command map, BossBar drain) → global region scheduler;
+  classic `BukkitScheduler` fallback) and detects real Folia via the
+  `TickRegionScheduler` class (Paper ships the region scheduler API too,
+  so `modern()` alone can't distinguish). On Folia: global work (timers,
+  command map, BossBar drain) → global region scheduler;
   player-bound sends/sounds → `Entity#getScheduler` via `Sync.forPlayer`.
   Never call `Bukkit.getScheduler()` or player methods off the owning
-  thread. Built with the
+  thread. Scheduler-facing catches must use `RuntimeException` —
+  `IllegalPluginAccessException` (plugin disabled mid-shutdown) is NOT an
+  `IllegalStateException`. Built with the
   Shadow plugin → `bukkit/build/libs/McGit-Bukkit-<ver>.jar`; all third-party
   packages relocated under `dev.mcgit.libs.*`.
 - `velocity/` — Velocity 3.4/3.5/4.x adapter: `velocity-plugin.json`,

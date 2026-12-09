@@ -22,6 +22,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 final class Sync {
 
     private static final boolean FOLIA_API = probe();
+    private static final boolean FOLIA = probeFolia();
 
     private Sync() {
     }
@@ -29,6 +30,25 @@ final class Sync {
     /** True when Folia-style schedulers are usable (Paper or Folia). */
     static boolean modern() {
         return FOLIA_API;
+    }
+
+    /**
+     * True only on Folia (regionized ticking). Paper ships the global region
+     * scheduler too, so {@link #modern()} is not enough — {@code
+     * TickRegionScheduler} exists solely in Folia's jar. Probed by name to
+     * avoid a hard dependency on Folia-only classes.
+     */
+    static boolean isFolia() {
+        return FOLIA;
+    }
+
+    private static boolean probeFolia() {
+        try {
+            Class.forName("io.papermc.paper.threadedregions.TickRegionScheduler");
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static boolean probe() {

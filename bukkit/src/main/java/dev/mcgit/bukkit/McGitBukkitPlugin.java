@@ -200,6 +200,15 @@ public final class McGitBukkitPlugin extends JavaPlugin {
 
     /** Persists all worlds and player data; runs on the main thread. */
     private void saveAllWorlds() {
+        if (Sync.isFolia()) {
+            // Folia: World#save() must run on a ticking region thread —
+            // calling it from the command/global thread dies inside
+            // ChunkHolderManager ("getTickingRegion() is null") and aborts
+            // every backup. There is no globally consistent save moment on
+            // Folia anyway; the chunk system persists continuously and
+            // world*/ is gitignored by default, so skip the manual flush.
+            return;
+        }
         for (World world : Bukkit.getWorlds()) {
             world.save();
         }

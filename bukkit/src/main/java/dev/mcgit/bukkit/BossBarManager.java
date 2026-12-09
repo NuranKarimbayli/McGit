@@ -111,8 +111,9 @@ final class BossBarManager implements BackupListener {
         }
         try {
             drainer = Sync.timer(plugin, 1L, 1L, this::drain);
-        } catch (IllegalStateException | IllegalArgumentException e) {
-            // Server shutting down — drop the event.
+        } catch (RuntimeException e) {
+            // Server shutting down (IllegalPluginAccessException is a
+            // RuntimeException, NOT IllegalStateException) — drop the event.
         }
     }
 
@@ -278,8 +279,10 @@ final class BossBarManager implements BackupListener {
                 progress = 0;
                 targetProgress = 0;
             });
-        } catch (IllegalStateException | IllegalArgumentException e) {
-            // Server already stopped — nothing to clean.
+        } catch (RuntimeException e) {
+            // Server already stopped — scheduler rejects tasks for disabled
+            // plugins with IllegalPluginAccessException (a RuntimeException,
+            // not IllegalStateException). Nothing left to clean.
         }
     }
 
