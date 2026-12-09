@@ -23,6 +23,14 @@ dependencies {
     // remaining compatible with all newer Paper/Spigot servers (api-version
     // gating in plugin.yml controls runtime compatibility).
     compileOnly 'io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT'
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // paper-api on the test classpath so Sync's scheduler probes resolve
+    // against real Bukkit signatures (no server is booted — probes degrade
+    // to their fallback paths).
+    testImplementation 'io.papermc.paper:paper-api:1.20.4-R0.1-SNAPSHOT'
 }
 
 // Fat jar: bundles core + JGit + SnakeYAML + their transitive deps, with all

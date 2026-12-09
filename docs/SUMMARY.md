@@ -4,6 +4,7 @@
 
 * [Installation](getting-started/installation.md)
 * [Platforms & compatibility](getting-started/platforms.md)
+* [Upgrading](getting-started/upgrading.md)
 
 ## Guides
 
