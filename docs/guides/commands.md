@@ -11,7 +11,7 @@ Every platform exposes the same `/mcgit` command tree. Commands run synchronousl
 | `/mcgit status` | `mcgit.status` | Show branch, HEAD, worktree state, remote, unpushed commits, last push time, and `.git` size. |
 | `/mcgit diff` | `mcgit.diff` | Dry-run preview of pending changes — added/removed line counts per file, secrets masked. Touches nothing. |
 | `/mcgit ignores [path]` | `mcgit.ignores` | List paths ignored by `.gitignore`/`info/exclude`. Bare form shows all ignored paths; a path argument scopes the listing (or reports the path itself when ignored). Ignored dirs are collapsed to one `dir/` line. |
-| `/mcgit log [n]` | `mcgit.status` | Show the last `n` commits (default 10). |
+| `/mcgit log [n]` | `mcgit.status` | Show the last `n` commits (default 10, clamped to 50). |
 | `/mcgit last` | `mcgit.status` | Show the most recent commit details. |
 | `/mcgit tag <name>` | `mcgit.tag` | Create a lightweight recovery-point tag on HEAD. |
 | `/mcgit tree tag <name>` / `/mcgit tree restore <ref>` | `mcgit.tag` / `mcgit.restore` | Grouped form of tag/restore. Bare `/mcgit tree` shows group help. |

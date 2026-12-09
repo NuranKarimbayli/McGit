@@ -40,3 +40,14 @@ Invalid paths fail fast with `FAILED` and never touch the repository.
 ```
 
 > `/mcgit commit` always covers the full tree — use `backup <path>` for scoped snapshots.
+
+## Multiple paths
+
+Several space-separated paths commit together in one commit:
+
+```
+/mcgit backup plugins/Essentials plugins/LuckPerms
+/mcgit backup plugins/Essentials server.properties plugins/LuckPerms
+```
+
+Each path is validated independently; if a single directory literally named `a b` exists, the joined form still wins for backwards compatibility.

@@ -16,6 +16,8 @@ token:
   file: "token.local"   # filename used in BOTH the plugin dir and the server root
 ```
 
+`token.file` is resolved relative to each root and must stay inside it — absolute paths, `..` segments, and Windows-style paths are ignored, so a typo can't make McGit read an arbitrary file off disk and send it as a credential.
+
 Both locations are covered by McGit's managed `.gitignore` block (`token.local` plus a `**/token.local` pattern) — the token file can never be committed, even when `plugins/` is tracked or `secrets.mode` is `raw`. HTTPS auth uses `git.credential-username` (default `x-access-token`, correct for GitHub PATs).
 
 ## Secret scrubbing in commits

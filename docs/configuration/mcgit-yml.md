@@ -14,7 +14,7 @@ language: "en_us"        # UI language — see Localization
 
 ```yaml
 repo:
-  url: "https://github.com/you/mcgit-backups.git"  # any Git remote (HTTPS)
+  url: "https://github.com/you/mcgit-backups.git"  # any Git remote — https://, ssh://, git://, file://
   branch: "servers/lobby"                          # this server's branch
 ```
 
@@ -137,4 +137,6 @@ restore:
 
 ## Startup & reload validation
 
-On startup and every `/mcgit reload`, McGit validates the loaded config and reports non-fatal problems — missing or unsupported `repo.url`, credentials embedded in the URL, shared default branch names (`main`/`master`/`default`), missing language files, and `secrets.mode: raw`. Warnings go to the console in English and, for `/mcgit reload`, as localized chat lines to the issuer. None of them stop the plugin — they exist so misconfigurations surface immediately instead of failing later at backup time.
+On startup and every `/mcgit reload`, McGit validates the loaded config and reports non-fatal problems — missing or unsupported `repo.url`, credentials embedded in the URL, shared default branch names (`main`/`master`/`default`/`servers/default`), invalid branch names, missing language files, `secrets.mode: raw`, and unrecognized enum values (`secrets.mode` other than `strict`/`raw`, `git.auto-backup-mode` other than `debounced`/`interval` — the loader falls back to the safe default and warns). Warnings go to the console in English and, for `/mcgit reload`, as localized chat lines to the issuer (`config.warn.*` keys).
+
+Separately, `/mcgit backup`/`commit` run a pre-flight check: an unsupported `repo.url` scheme or an invalid `repo.branch` name fails the backup **before** any world save or git work, with a clear message. None of the warnings stop the plugin — they exist so misconfigurations surface immediately instead of failing later at backup time.
