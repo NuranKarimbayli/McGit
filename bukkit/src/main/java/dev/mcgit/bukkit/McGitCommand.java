@@ -209,7 +209,7 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
         if (core == null) {
             return;
         }
-        tell(sender, m().t("command.starting-backup"));
+        tell(sender, m().t("command.dispatching-backup"));
         core.networkBackup(route.remote(), route.arg(), sender.getName())
                 .thenAccept(report -> reply(sender,
                         String.join("\n", NetworkFormatter.dispatchLines(report, m()))));

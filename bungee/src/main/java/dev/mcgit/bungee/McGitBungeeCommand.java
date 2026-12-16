@@ -199,7 +199,7 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
         if (core == null) {
             return;
         }
-        msg(sender, m().t("command.starting-backup"));
+        msg(sender, m().t("command.dispatching-backup"));
         core.networkBackup(route.remote(), route.arg(), sender.getName())
                 .thenAccept(report -> reply(sender,
                         String.join("\n", NetworkFormatter.dispatchLines(report, m()))));

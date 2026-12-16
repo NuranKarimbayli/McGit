@@ -36,6 +36,16 @@ stable.
   `mysql-connector-j` is shaded and relocated to `dev.mcgit.libs.mysql`
   in all three adapter jars. Remote task dispatch is deferred to Phase 2.
 
+### Fixed
+
+- Remote dispatch (`/mcgit backup --node/--all`) now shows a dedicated
+  "Dispatching remote backup…" message (`command.dispatching-backup`, all
+  four locales) instead of the local "Starting backup…" text.
+- `shutdownBackupWaitsForInflightBackup` test made deterministic: it now
+  waits for the in-flight backup's busy flag before calling
+  `shutdownBackup()`, removing a CAS race that could return
+  `ALREADY_RUNNING` in ~10 ms.
+
 ## [1.0.0] - 2026-12-09
 
 **First stable production release.** McGit is now 1.0: the feature set is

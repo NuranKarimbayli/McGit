@@ -6,6 +6,7 @@
 
 command.not-running: "&cMcGit не запущен."
 command.starting-backup: "&7Запуск резервного копирования…"
+command.dispatching-backup: "&7Отправка удалённой команды копирования…"
 command.reloaded: "&aMcGit перезагружен."
 command.reload-failed: "&cОшибка перезагрузки: &f{error}"
 command.unknown-subcommand: "&cНеизвестная команда &f'{sub}'&c. Введите &e/mcgit help&c для списка команд."

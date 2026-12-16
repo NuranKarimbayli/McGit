@@ -8,6 +8,7 @@
 
 command.not-running: "&cMcGit is not running."
 command.starting-backup: "&7Starting backup…"
+command.dispatching-backup: "&7Dispatching remote backup…"
 command.reloaded: "&aMcGit reloaded."
 command.reload-failed: "&cReload failed: &f{error}"
 command.unknown-subcommand: "&cUnknown command &f'{sub}'&c. Type &e/mcgit help&c for the command list."

@@ -205,7 +205,7 @@ final class McGitVelocityCommand implements SimpleCommand {
         if (core == null) {
             return;
         }
-        tell(source, m().t("command.starting-backup"));
+        tell(source, m().t("command.dispatching-backup"));
         String who = source instanceof Player p ? p.getUsername() : "console";
         core.networkBackup(route.remote(), route.arg(), who)
                 .thenAccept(report -> tell(source,

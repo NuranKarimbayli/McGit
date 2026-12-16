@@ -8,6 +8,7 @@
 
 command.not-running: "&cMcGit no se está ejecutando."
 command.starting-backup: "&7Iniciando copia de seguridad…"
+command.dispatching-backup: "&7Enviando copia de seguridad remota…"
 command.reloaded: "&aMcGit recargado."
 command.reload-failed: "&cError al recargar: &f{error}"
 command.unknown-subcommand: "&cComando desconocido &f'{sub}'&c. Escribe &e/mcgit help&c para ver la lista de comandos."

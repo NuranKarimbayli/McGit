@@ -6,6 +6,7 @@
 
 command.not-running: "&cMcGit çalışmıyor."
 command.starting-backup: "&7Yedekleme başlatılıyor…"
+command.dispatching-backup: "&7Uzak yedekleme komutu gönderiliyor…"
 command.reloaded: "&aMcGit yeniden yüklendi."
 command.reload-failed: "&cYeniden yükleme başarısız: &f{error}"
 command.unknown-subcommand: "&cBilinmeyen komut &f'{sub}'&c. Komut listesi için &e/mcgit help&c yazın."
