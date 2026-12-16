@@ -47,6 +47,34 @@ public final class NetworkFormatter {
         return out;
     }
 
+    /** Ordered localized lines for a {@code backup --node/--all} dispatch. */
+    public static List<String> dispatchLines(NetworkDispatchReport report,
+                                             Messages m) {
+        List<String> out = new ArrayList<>();
+        if (!report.enabled()) {
+            out.add(m.t("network.disabled"));
+            return out;
+        }
+        out.add(m.t("network.dispatch-header"));
+        if (!report.reachable()) {
+            out.add(m.t("network.unreachable",
+                    "error", report.error() == null ? "unknown" : report.error()));
+            return out;
+        }
+        if (report.entries().isEmpty()) {
+            out.add(m.t("network.dispatch-empty"));
+            return out;
+        }
+        for (NetworkDispatchReport.Entry e : report.entries()) {
+            String local = e.node().equals(report.localNode())
+                    ? m.t("network.local-tag") : "";
+            out.add(m.t(e.ok() ? "network.dispatch-ok" : "network.dispatch-fail",
+                    "name", e.node(), "local", local, "detail", e.detail()));
+        }
+        out.add(m.t("network.dispatch-footer"));
+        return out;
+    }
+
     /** {@code " [bukkit 1.0.0 · servers/lobby]"} — blank parts collapse cleanly. */
     private static String meta(NetworkNode n) {
         StringBuilder sb = new StringBuilder(" &8[");

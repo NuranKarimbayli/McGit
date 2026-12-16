@@ -22,7 +22,12 @@ class NetworkFormatterTest {
                 Map.entry("network.offline", "OFFLINE {age}"),
                 Map.entry("network.last-backup", " LB {status} {age}"),
                 Map.entry("network.last-backup-none", " LBNONE"),
-                Map.entry("network.footer", "FOOTER")
+                Map.entry("network.footer", "FOOTER"),
+                Map.entry("network.dispatch-header", "DHEADER"),
+                Map.entry("network.dispatch-ok", "NODEOK {name}{local} {detail}"),
+                Map.entry("network.dispatch-fail", "NODEFAIL {name}{local} {detail}"),
+                Map.entry("network.dispatch-empty", "DEMPTY"),
+                Map.entry("network.dispatch-footer", "DFOOTER")
         );
         return Messages.of(table);
     }
@@ -81,6 +86,28 @@ class NetworkFormatterTest {
         assertEquals("2m", NetworkFormatter.age(120));
         assertEquals("3h", NetworkFormatter.age(10_800));
         assertEquals("1d", NetworkFormatter.age(90_000));
+    }
+
+    @Test
+    void dispatchReportRendersPerNodeOutcomes() {
+        Messages m = messages();
+        NetworkDispatchReport disabled = NetworkDispatchReport.disabled();
+        assertEquals(List.of("DISABLED"),
+                NetworkFormatter.dispatchLines(disabled, m));
+
+        NetworkDispatchReport report = NetworkDispatchReport.of("lobby",
+                List.of(
+                        new NetworkDispatchReport.Entry("lobby", true,
+                                "queued #7"),
+                        new NetworkDispatchReport.Entry("survival", false,
+                                "queue full"),
+                        new NetworkDispatchReport.Entry("ghost", false,
+                                "unknown node")));
+        List<String> lines = NetworkFormatter.dispatchLines(report, m);
+        assertEquals(5, lines.size()); // header + 3 entries + footer
+        assertTrue(lines.get(1).contains("NODEOK lobby"), lines.get(1));
+        assertTrue(lines.get(2).contains("NODEFAIL survival"), lines.get(2));
+        assertTrue(lines.get(3).contains("NODEFAIL ghost"), lines.get(3));
     }
 
     @Test

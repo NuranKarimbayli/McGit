@@ -297,6 +297,20 @@ class McGitConfigLoaderTest {
         assertEquals("survival-01", c.networkNodeName);
         assertEquals(1, c.networkHeartbeatSeconds);  // clamped >= 1
         assertEquals(5, c.networkStaleSeconds);      // clamped >= 5
+        assertEquals(900, c.networkTaskTtlSeconds);  // Phase 2 default
+    }
+
+    @Test
+    void networkTaskTtlParsesAndClamps() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                network:
+                  enabled: true
+                  jdbc-url: "jdbc:mysql://db:3306/mcgit"
+                  task-ttl-seconds: 30
+                """);
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertEquals(60, c.networkTaskTtlSeconds); // clamped >= 60
     }
 
     @Test

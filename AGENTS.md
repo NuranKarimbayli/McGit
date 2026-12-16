@@ -525,3 +525,34 @@ response with ready-to-paste SpigotMC texts:
 - Tests: `NetworkFormatterTest`, `CoordinationServiceTest` (no live DB —
   unreachable-report + close-idempotency), loader/permissions/router
   coverage for the `network` section and `mcgit.network` node.
+
+## M21 additions (unreleased, network coordination Phase 2)
+
+- `mcgit_tasks` table (self-provisioned alongside `mcgit_nodes`): id,
+  target_node, type ('BACKUP'), paths TEXT, message, status
+  (pending/claimed/done/failed/expired), result, detail, created_by,
+  attempts, created_at/claimed_at/finished_at/expires_at — ALL timestamps
+  DB-clock (`UNIX_TIMESTAMP()`).
+- `/mcgit backup --node <name>` / `--all` (aliases `--node=x`, `--all`)
+  → `CommandRouter.Action.BACKUP` with new `Route.remote` field
+  (`null`=local, `"*"`=all, else node name). `--node`+`--all`, missing
+  values, and `--dry-run`+remote → `Action.BACKUP_USAGE` → adapters print
+  `command.backup-usage` / `command.dry-run-remote`. Dispatch keeps the
+  `mcgit.backup` permission; `commit` does NOT accept remote flags.
+- `CoordinationService.dispatchBackup` enqueues per-target rows on the
+  coord thread (≤8 pending+claimed per node, `task-ttl-seconds` expiry,
+  default 900 min 60). `pollTasks()` runs after each successful heartbeat:
+  expire overdue → reclaim stale claims (>600s, attempts<10 → pending,
+  else failed 'stale') → SELECT next pending → atomic CLAIM UPDATE →
+  `TaskRunner.run(task, TaskCompletion)`.
+- `McGitCore.setPlatformExecutor(Consumer<Runnable>)` — NEW adapter hook
+  (default `Runnable::run`, correct for proxies/tests). Bukkit MUST wire
+  `r -> Sync.run(this, r)` (world-save thread safety); wired in BOTH
+  onEnable and rebuildCore of all three plugins. Claimed BACKUP tasks run
+  `backupNow(BackupTrigger.REMOTE, msg, paths)`; ALREADY_RUNNING/
+  SHUTTING_DOWN → `done.requeue()` (back to pending), others → finish.
+- `network.task-ttl-seconds` in mcgit.yml/config.template.yml; loader
+  clamps ≥60. `NetworkDispatchReport` + `NetworkFormatter.dispatchLines`
+  render per-node queue outcomes (`network.dispatch-*` keys, en_us only —
+  other locales fall back).
+- `BackupTrigger.REMOTE` added — Discord/BossBar render it as "remote".

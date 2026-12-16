@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -113,6 +114,22 @@ public final class McGitCore implements Closeable {
     public void setVersionSupplier(Supplier<String> versionSupplier) {
         if (versionSupplier != null) {
             this.versionSupplier = versionSupplier;
+        }
+    }
+
+    /**
+     * Marshals work onto the platform's backup-safe thread. Remote task
+     * execution (Phase 2) must call {@link #backupNow} where the
+     * {@link WorldSaver} is legal — Bukkit's main/global-region thread.
+     * Defaults to inline execution, which is correct for Velocity/Bungee
+     * (no worlds) and tests; the Bukkit adapter overrides with
+     * {@code Sync.run}.
+     */
+    private volatile Consumer<Runnable> platformExecutor = Runnable::run;
+
+    public void setPlatformExecutor(Consumer<Runnable> executor) {
+        if (executor != null) {
+            this.platformExecutor = executor;
         }
     }
 
@@ -842,10 +859,11 @@ public final class McGitCore implements Closeable {
             return;
         }
         String nodeName = resolveNodeName(cfg);
-        this.coordination = new CoordinationService(
+        CoordinationService svc = new CoordinationService(
                 cfg.networkJdbcUrl, cfg.networkUsername, cfg.networkPassword,
                 nodeName, cfg.branch,
                 cfg.networkHeartbeatSeconds, cfg.networkStaleSeconds,
+                cfg.networkTaskTtlSeconds,
                 logger,
                 () -> {
                     EnvSnapshot s = envSnapshot();
@@ -853,7 +871,9 @@ public final class McGitCore implements Closeable {
                 },
                 versionSupplier::get,
                 this::lastBackupInfo);
-        coordination.start();
+        svc.setTaskRunner(this::executeClaimedTask);
+        this.coordination = svc;
+        svc.start();
         logger.info("Network coordination enabled — node '" + nodeName
                 + "' heartbeats every " + cfg.networkHeartbeatSeconds + "s"
                 + " (stale after " + cfg.networkStaleSeconds + "s)");
@@ -916,6 +936,109 @@ public final class McGitCore implements Closeable {
     public boolean networkEnabled() {
         McGitConfig cfg = config;
         return cfg != null && cfg.networkEnabled;
+    }
+
+    /**
+     * Enqueues remote {@code BACKUP} tasks (Phase 2):
+     * {@code /mcgit backup --node <name>} or {@code --all} ({@code "*"}).
+     * {@code paths} is the same space-joined path argument local backups
+     * take; the <em>target</em> node re-validates it before running.
+     * Disabled coordination or an unreachable database yield a report,
+     * never an exception.
+     */
+    public CompletableFuture<NetworkDispatchReport> networkBackup(
+            String remote, String paths, String createdBy) {
+        McGitConfig cfg = config;
+        CoordinationService svc = coordination;
+        if (cfg == null || !cfg.networkEnabled || svc == null) {
+            return CompletableFuture.completedFuture(
+                    NetworkDispatchReport.disabled());
+        }
+        String target;
+        if (CommandRouter.REMOTE_ALL.equals(remote)) {
+            target = CommandRouter.REMOTE_ALL;
+        } else {
+            target = sanitizeNodeName(remote);
+            if (target == null) {
+                return CompletableFuture.completedFuture(
+                        NetworkDispatchReport.of(localNodeName(),
+                                List.of(new NetworkDispatchReport.Entry(
+                                        String.valueOf(remote), false,
+                                        "invalid node name"))));
+            }
+        }
+        return svc.dispatchBackup(target, paths, null, createdBy,
+                localNodeName());
+    }
+
+    /**
+     * Runs a claimed remote task. Invoked on the {@code mcgit-coord}
+     * thread; the actual {@link #backupNow} call is marshalled through
+     * {@link #platformExecutor} so the world-save phase lands on the
+     * platform's backup-safe thread. Busy/shutdown outcomes requeue the
+     * task instead of failing it — a remote backup is idempotent and the
+     * queue TTL still bounds retries.
+     */
+    private void executeClaimedTask(CoordinationService.NetworkTask task,
+                                    CoordinationService.TaskCompletion done) {
+        if (!isStarted()) {
+            done.finish(false, "SHUTTING_DOWN", "core stopped");
+            return;
+        }
+        List<String> paths = task.paths() == null || task.paths().isBlank()
+                ? null : List.of(task.paths());
+        try {
+            platformExecutor.accept(() -> {
+                if (!isStarted()) {
+                    done.finish(false, "SHUTTING_DOWN", "core stopped");
+                    return;
+                }
+                backupNow(BackupTrigger.REMOTE, task.message(), paths)
+                        .thenAccept(r -> {
+                            switch (r.status()) {
+                                case SUCCESS, NOTHING_TO_COMMIT -> done.finish(
+                                        true, r.status().name(), r.detail());
+                                case ALREADY_RUNNING, SHUTTING_DOWN ->
+                                        done.requeue();
+                                default -> done.finish(false,
+                                        r.status().name(), r.detail());
+                            }
+                        })
+                        .exceptionally(err -> {
+                            done.finish(false, "FAILED",
+                                    String.valueOf(err));
+                            return null;
+                        });
+            });
+        } catch (RuntimeException e) {
+            done.finish(false, "FAILED", String.valueOf(e));
+        }
+    }
+
+    /**
+     * Sanitizes a user-supplied node name to the registry alphabet
+     * ({@code [A-Za-z0-9_-]}, max 64) — same rules
+     * {@link #resolveNodeName} applies to self-registration. Returns
+     * {@code null} when nothing usable remains.
+     */
+    private static String sanitizeNodeName(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String n = raw.trim();
+        if (n.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(Math.min(n.length(), 64));
+        for (int i = 0; i < n.length() && sb.length() < 64; i++) {
+            char c = n.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            sb.append(ok ? c : '-');
+        }
+        String out = sb.toString();
+        return out.isBlank() || out.chars().allMatch(c -> c == '-')
+                ? null : out;
     }
 
     /**

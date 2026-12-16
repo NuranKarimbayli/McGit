@@ -1,15 +1,18 @@
-# Network coordination (Phase 1)
+# Network coordination
 
 `network.enabled: true` connects every McGit node to a shared **MySQL/MariaDB**
-database. Phase 1 is **read-only**: each node upserts a heartbeat row into the
-self-provisioned `mcgit_nodes` table, and `/mcgit network` shows which nodes
-are online, their platform/version/branch, heartbeat age, and last reported
-backup outcome.
+database. Each node upserts a heartbeat row into the self-provisioned
+`mcgit_nodes` table, and `/mcgit network` shows which nodes are online, their
+platform/version/branch, heartbeat age, and last reported backup outcome.
 
-Remote task dispatch (`mcgit_tasks`, `/mcgit backup --node`, `--all`) is
-deliberately **not** part of Phase 1.
+Phase 2 adds **remote task dispatch**: `/mcgit backup --node <name>` or
+`/mcgit backup --all` enqueues a `BACKUP` task into the self-provisioned
+`mcgit_tasks` table. The target node claims it on its next heartbeat
+(atomic `UPDATE … WHERE status='pending'`), runs a normal backup, and writes
+the outcome back — visible as that node's *last backup* in `/mcgit network`.
 
-Permission: `mcgit.network`.
+Permission: dispatching still requires `mcgit.backup`; status requires
+`mcgit.network`.
 
 ## Configuration
 
@@ -22,6 +25,7 @@ network:
   node-name: ""                      # default: last segment of repo.branch
   heartbeat-seconds: 5               # upsert interval (min 1)
   stale-seconds: 30                  # no heartbeat this long = offline (min 5)
+  task-ttl-seconds: 900              # queued task expiry (min 60)
 ```
 
 * `jdbc-url` must be a MySQL/MariaDB JDBC URL. The `mcgit_nodes` table is
@@ -35,6 +39,24 @@ network:
 * Timestamps are written and compared with the **database clock**
   (`UNIX_TIMESTAMP()`), so application clock skew cannot corrupt freshness.
 
+## Task dispatch semantics
+
+* `/mcgit backup --node lobby [path…]` queues one `BACKUP` task for `lobby`;
+  `--all` (or `--node=*`) queues one per **registered** node, including
+  offline ones — tasks simply expire if the target never comes back.
+* Paths are re-validated on the **target** node (`validateBackupPaths`),
+  so a crafted path can't escape the remote server root.
+* Tasks expire after `task-ttl-seconds` (default 15 min) rather than
+  executing stale work; claimed-but-crashed tasks are reclaimed after
+  10 min (max 10 attempts, then `failed`).
+* At most 8 pending/claimed tasks per node — further dispatches are
+  rejected with `queue full`.
+* A node that is mid-backup **requeues** the task instead of failing it;
+  `ALREADY_RUNNING`/`SHUTTING_DOWN` are transient, everything else is
+  terminal (`done`/`failed` + result + detail in `mcgit_tasks`).
+* `--dry-run` cannot be combined with `--node`/`--all` — a remote node
+  cannot preview *this* server's worktree.
+
 ## Behavior & failure modes
 
 * Heartbeats run on a dedicated `mcgit-coord` daemon thread — a slow or dead
@@ -43,5 +65,9 @@ network:
   (1s → 60s cap); `/mcgit network` reports `unreachable` until recovery.
 * The JDBC driver (`mysql-connector-j`) is shaded into every adapter jar and
   relocated to `dev.mcgit.libs.mysql`; nothing loads unless `enabled: true`.
+* Claimed tasks execute `backupNow` marshalled onto the platform's
+  backup-safe thread (Bukkit main/global region via `Sync.run`; proxies run
+  it on their scheduler) — the `mcgit-coord` thread itself never touches
+  worlds or git.
 * For databases on non-loopback hosts, prefer TLS:
   `jdbc:mysql://host:3306/mcgit?sslMode=VERIFY_CA&trustCertificateKeyStoreUrl=...`.

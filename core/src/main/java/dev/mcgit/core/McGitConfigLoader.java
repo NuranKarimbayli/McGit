@@ -219,6 +219,8 @@ public final class McGitConfigLoader {
         // misconfigured value can't mark every node offline instantly.
         b.networkHeartbeatSeconds(Math.max(1, intVal(network, "heartbeat-seconds", 5)));
         b.networkStaleSeconds(Math.max(5, intVal(network, "stale-seconds", 30)));
+        b.networkTaskTtlSeconds(Math.max(60,
+                intVal(network, "task-ttl-seconds", 900)));
 
         Map<String, Object> token = section(root, "token");
         b.tokenEnvVar(str(token, "env-var", "MCGIT_GITHUB_TOKEN"));
@@ -426,8 +428,9 @@ public final class McGitConfigLoader {
 
                 # network:
                 #   Cross-server coordination over a shared MySQL/MariaDB database.
-                #   Phase 1 is READ-ONLY: every node heartbeats into the
-                #   mcgit_nodes table and /mcgit network shows live status.
+                #   Nodes heartbeat into mcgit_nodes and /mcgit network shows
+                #   live status; Phase 2 adds /mcgit backup --node/--all task
+                #   dispatch through the mcgit_tasks queue.
                 #   Disabled by default — set enabled: true and a jdbc-url to activate.
                 #   Put the password in secrets.local.yml or use "${ENV_VAR}" —
                 #   never commit real credentials to mcgit.yml.
@@ -438,6 +441,7 @@ public final class McGitConfigLoader {
                 #   node-name: ""            # default: last segment of repo.branch
                 #   heartbeat-seconds: 5     # upsert interval (min 1)
                 #   stale-seconds: 30        # no heartbeat for this long = offline (min 5)
+                #   task-ttl-seconds: 900    # queued task expiry (min 60)
                 """.formatted(stamp);
         Files.writeString(configFile, text);
     }

@@ -7,5 +7,7 @@ public enum BackupTrigger {
     /** Scheduled auto-backup interval elapsed. */
     AUTO,
     /** Final backup during plugin shutdown ({@code backup-on-shutdown}). */
-    SHUTDOWN
+    SHUTDOWN,
+    /** Backup dispatched remotely via the network task queue (Phase 2). */
+    REMOTE
 }

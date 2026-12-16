@@ -22,7 +22,7 @@ class CoordinationServiceTest {
 
     private static CoordinationService service(String url) {
         return new CoordinationService(url, "u", "p", "test-node",
-                "servers/test", 1, 30, QUIET,
+                "servers/test", 1, 30, 900, QUIET,
                 () -> "bukkit", () -> "0.0.0-test", () -> null);
     }
 
@@ -31,6 +31,18 @@ class CoordinationServiceTest {
         assertTrue(CoordinationService.CREATE_NODES_TABLE.contains("mcgit_nodes"));
         // Heartbeat freshness must come from the DB clock, not app time.
         assertFalse(CoordinationService.CREATE_NODES_TABLE.contains("CURRENT_TIMESTAMP"));
+    }
+
+    @Test
+    void schemaCreatesSelfProvisionedTaskQueue() {
+        String ddl = CoordinationService.CREATE_TASKS_TABLE;
+        assertTrue(ddl.contains("mcgit_tasks"));
+        assertTrue(ddl.contains("AUTO_INCREMENT"));
+        assertTrue(ddl.contains("target_node"));
+        assertTrue(ddl.contains("status"));
+        assertTrue(ddl.contains("expires_at"));
+        // Task timestamps must also be DB-clock, never app time.
+        assertFalse(ddl.contains("CURRENT_TIMESTAMP"));
     }
 
     @Test

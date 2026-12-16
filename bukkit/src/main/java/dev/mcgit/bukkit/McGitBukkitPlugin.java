@@ -65,6 +65,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         core.setWorldSaver(this::saveAllWorlds);
         core.setEnvSupplier(McGitBukkitPlugin::bukkitEnv);
         core.setVersionSupplier(() -> getDescription().getVersion());
+        core.setPlatformExecutor(r -> Sync.run(this, r));
 
         try {
             core.start();
@@ -300,6 +301,7 @@ public final class McGitBukkitPlugin extends JavaPlugin {
         core.setWorldSaver(this::saveAllWorlds);
         core.setEnvSupplier(McGitBukkitPlugin::bukkitEnv);
         core.setVersionSupplier(() -> getDescription().getVersion());
+        core.setPlatformExecutor(r -> Sync.run(this, r));
         core.start();
         reloadMessages();
         syncAliases(); // re-registers /git, /mg, ... after config reload

@@ -9,6 +9,20 @@ stable.
 
 ### Added
 
+- **Network coordination Phase 2 (remote task dispatch)** —
+  `/mcgit backup --node <name>` and `/mcgit backup --all` enqueue durable
+  `BACKUP` tasks into the self-provisioned `mcgit_tasks` table. Each node
+  claims its pending work with an atomic `UPDATE … WHERE status='pending'`
+  on the coord thread after every heartbeat, executes it via
+  `backupNow(BackupTrigger.REMOTE)` marshalled onto the platform's
+  backup-safe thread (new `McGitCore.setPlatformExecutor` hook — Bukkit
+  uses `Sync.run`, proxies their scheduler), and writes the outcome back.
+  Tasks expire after `network.task-ttl-seconds` (default 900, min 60),
+  stale claims are reclaimed after 10 min (max 10 attempts), busy nodes
+  requeue instead of failing, and each node is capped at 8 pending tasks.
+  Paths are re-validated on the target node; `--dry-run` cannot be
+  combined with remote dispatch. Dispatch still requires `mcgit.backup`;
+  results surface as each node's last backup in `/mcgit network`.
 - **Network coordination Phase 1 (read-only)** — optional MySQL/MariaDB
   node registry: every node heartbeats into the self-provisioned
   `mcgit_nodes` table on a dedicated `mcgit-coord` thread, and

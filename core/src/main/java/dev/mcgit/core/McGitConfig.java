@@ -82,6 +82,8 @@ public final class McGitConfig {
     public final int networkHeartbeatSeconds;
     /** Seconds without a heartbeat before a node shows offline (clamped >= 5). */
     public final int networkStaleSeconds;
+    /** Seconds a queued task may wait before expiring (Phase 2, default 900). */
+    public final int networkTaskTtlSeconds;
 
     /** Play a sound when a player enters an unknown/invalid subcommand. */
     public final boolean errorSoundEnabled;
@@ -134,6 +136,7 @@ public final class McGitConfig {
         this.networkNodeName = b.networkNodeName;
         this.networkHeartbeatSeconds = b.networkHeartbeatSeconds;
         this.networkStaleSeconds = b.networkStaleSeconds;
+        this.networkTaskTtlSeconds = b.networkTaskTtlSeconds;
         this.errorSoundEnabled = b.errorSoundEnabled;
         this.errorSound = b.errorSound;
         this.errorSoundVolume = b.errorSoundVolume;
@@ -187,6 +190,7 @@ public final class McGitConfig {
         private String networkNodeName = "";
         private int networkHeartbeatSeconds = 5;
         private int networkStaleSeconds = 30;
+        private int networkTaskTtlSeconds = 900;
         private boolean errorSoundEnabled = true;
         private String errorSound = "ENTITY_VILLAGER_NO";
         private float errorSoundVolume = 1.0f;
@@ -250,6 +254,7 @@ public final class McGitConfig {
         public Builder networkNodeName(String v) { this.networkNodeName = v; return this; }
         public Builder networkHeartbeatSeconds(int v) { this.networkHeartbeatSeconds = v; return this; }
         public Builder networkStaleSeconds(int v) { this.networkStaleSeconds = v; return this; }
+        public Builder networkTaskTtlSeconds(int v) { this.networkTaskTtlSeconds = v; return this; }
         public Builder errorSoundEnabled(boolean v) { this.errorSoundEnabled = v; return this; }
         public Builder errorSound(String v) { this.errorSound = v; return this; }
         public Builder errorSoundVolume(float v) { this.errorSoundVolume = v; return this; }

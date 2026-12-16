@@ -78,7 +78,16 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> tell(sender, line));
-            case BACKUP -> startBackup(sender, null, route.arg(), route.dryRun());
+            case BACKUP -> {
+                if (route.remote() != null) {
+                    remoteBackup(sender, route);
+                } else {
+                    startBackup(sender, null, route.arg(), route.dryRun());
+                }
+            }
+            case BACKUP_USAGE -> tell(sender, route.dryRun()
+                    ? m().t("command.dry-run-remote")
+                    : m().t("command.backup-usage"));
             case COMMIT -> startBackup(sender, route.message(), null, route.dryRun());
             case COMMIT_USAGE -> tell(sender, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
@@ -188,6 +197,22 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
             }
         }
         return true;
+    }
+
+    /**
+     * {@code /mcgit backup --node/--all}: enqueue remote BACKUP tasks on the
+     * shared database. The reply lists per-node queue outcomes; actual
+     * execution + results happen asynchronously on each target node.
+     */
+    private void remoteBackup(CommandSender sender, CommandRouter.Route route) {
+        McGitCore core = plugin.core();
+        if (core == null) {
+            return;
+        }
+        tell(sender, m().t("command.starting-backup"));
+        core.networkBackup(route.remote(), route.arg(), sender.getName())
+                .thenAccept(report -> reply(sender,
+                        String.join("\n", NetworkFormatter.dispatchLines(report, m()))));
     }
 
     /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
@@ -312,6 +337,15 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                                                 @NotNull String label, @NotNull String[] args) {
         if (!hasPermission(sender, McGitPermissions.USE)) {
             return List.of();
+        }
+        // /mcgit backup --<flag> — complete remote-dispatch flags before
+        // falling through to filesystem path completion.
+        if (args.length == 2 && args[0].equalsIgnoreCase("backup")
+                && args[1].startsWith("--")
+                && hasPermission(sender, McGitPermissions.BACKUP)) {
+            String partial = args[1].toLowerCase(java.util.Locale.ROOT);
+            return java.util.stream.Stream.of("--dry-run", "--node", "--all")
+                    .filter(f -> f.startsWith(partial)).toList();
         }
         // /mcgit backup <path> — filesystem completion under the server root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")

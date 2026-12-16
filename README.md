@@ -45,7 +45,7 @@
 - **Localized UI** — English, Russian, Turkish, and Spanish bundled; custom `<locale>.yml` files supported with automatic `en_us` fallback.
 - **Repo health checks** — `/mcgit doctor` audits `.git` size, oversized files vs GitHub's 100 MB limit, and unpushed commits.
 - **Network dashboard** — `/mcgit dashboard` shows the last backup commit of every node in your shared repo.
-- **Live network status (Phase 1)** — optional MySQL coordination: `/mcgit network` reports real-time node heartbeats, platform/version, and last backup outcome (`network.enabled`, off by default).
+- **Live network status + remote dispatch** — optional MySQL coordination: `/mcgit network` reports real-time node heartbeats, and `/mcgit backup --node <name>` / `--all` queues backups on remote nodes (`network.enabled`, off by default).
 - **Discord notifications** — templated embeds after every backup, fully async with 5 s timeouts.
 - **BossBar progress (Bukkit/Paper)** — live progress bar with per-phase titles and sounds during backups.
 - **Update notifications** — async GitHub Releases check notifies console and permitted players.
@@ -107,7 +107,7 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 
 | Command | Permission | Description |
 |---|---|---|
-| `/mcgit backup [path…] [--dry-run]` | `mcgit.backup` | Save worlds → commit → push; path(s) scope the commit, `--dry-run` previews without committing |
+| `/mcgit backup [path…] [--dry-run] [--node \| --all]` | `mcgit.backup` | Save worlds → commit → push; path(s) scope the commit, `--dry-run` previews, `--node`/`--all` dispatch remotely via `network.enabled` |
 | `/mcgit commit [-m "msg"] [--dry-run]` | `mcgit.backup` | Backup with a custom commit message; `--dry-run` previews instead |
 | `/mcgit status` | `mcgit.status` | Branch, HEAD, worktree, remote, unpushed commits, last push, repo size |
 | `/mcgit log [n]` | `mcgit.status` | Last n commits (default 10, max 50) |
