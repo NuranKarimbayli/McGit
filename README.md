@@ -45,6 +45,7 @@
 - **Localized UI** — English, Russian, Turkish, and Spanish bundled; custom `<locale>.yml` files supported with automatic `en_us` fallback.
 - **Repo health checks** — `/mcgit doctor` audits `.git` size, oversized files vs GitHub's 100 MB limit, and unpushed commits.
 - **Network dashboard** — `/mcgit dashboard` shows the last backup commit of every node in your shared repo.
+- **Live network status (Phase 1)** — optional MySQL coordination: `/mcgit network` reports real-time node heartbeats, platform/version, and last backup outcome (`network.enabled`, off by default).
 - **Discord notifications** — templated embeds after every backup, fully async with 5 s timeouts.
 - **BossBar progress (Bukkit/Paper)** — live progress bar with per-phase titles and sounds during backups.
 - **Update notifications** — async GitHub Releases check notifies console and permitted players.
@@ -115,6 +116,7 @@ next tokens at each depth (e.g. `tree ` completes `tag`/`restore`).
 | `/mcgit ignores [path]` | `mcgit.ignores` | List paths ignored by `.gitignore` (optionally scoped to a path) |
 | `/mcgit doctor` | `mcgit.doctor` | Repo health: `.git` size, >50 MB files, unpushed commits |
 | `/mcgit dashboard` | `mcgit.dashboard` | Tip-commit status of every configured network node |
+| `/mcgit network` | `mcgit.network` | Live cross-server node status via shared MySQL (`network.enabled`) |
 | `/mcgit lang [locale]` | `mcgit.lang` | Switch UI language live — updates `mcgit.yml` and applies instantly |
 | `/mcgit tree tag <name>` | `mcgit.tag` | Create a named restore point at HEAD |
 | `/mcgit tree restore <ref>` | `mcgit.restore` | Extract a tag/commit/branch into `backups/restore-<ts>/` |

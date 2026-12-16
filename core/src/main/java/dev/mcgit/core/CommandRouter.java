@@ -17,6 +17,7 @@ import java.util.Locale;
  *   /mcgit ignores [path]             list .gitignore-ignored paths
  *   /mcgit doctor                     repository health &amp; size audit
  *   /mcgit dashboard                  multi-server backup status overview
+ *   /mcgit network                    live cross-server node status (network.enabled)
  *   /mcgit lang &lt;locale&gt;            switch UI language (languages/*.yml)
  *   /mcgit tree tag &lt;name&gt;           named restore point at HEAD
  *   /mcgit tree restore &lt;ref&gt;        extract ref into backups/restore-ts/
@@ -28,7 +29,8 @@ public final class CommandRouter {
 
     public enum Action {
         HELP, BACKUP, COMMIT, COMMIT_USAGE, STATUS, LOG, LAST, DIFF,
-        IGNORES, DOCTOR, DASHBOARD, LANG, TAG, RESTORE, RELOAD, TREE_HELP, UNKNOWN
+        IGNORES, DOCTOR, DASHBOARD, NETWORK, LANG, TAG, RESTORE, RELOAD,
+        TREE_HELP, UNKNOWN
     }
 
     /**
@@ -78,6 +80,7 @@ public final class CommandRouter {
                     args.length > 1 ? join(args, 1) : null, null, null, false);
             case "doctor" -> new Route(Action.DOCTOR, "doctor", null, null, null, false);
             case "dashboard" -> new Route(Action.DASHBOARD, "dashboard", null, null, null, false);
+            case "network" -> new Route(Action.NETWORK, "network", null, null, null, false);
             case "lang" -> new Route(Action.LANG, "lang",
                     args.length > 1 ? args[1] : null, null, null, false);
             case "reload" -> new Route(Action.RELOAD, "reload", null, null, null, false);

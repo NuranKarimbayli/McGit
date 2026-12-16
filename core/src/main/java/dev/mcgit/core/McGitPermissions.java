@@ -15,6 +15,7 @@ package dev.mcgit.core;
  *   <li>{@code mcgit.restore} — {@code /mcgit restore}</li>
  *   <li>{@code mcgit.reload} — {@code /mcgit reload}</li>
  *   <li>{@code mcgit.lang} — {@code /mcgit lang}</li>
+ *   <li>{@code mcgit.network} — {@code /mcgit network}</li>
  *   <li>{@code mcgit.update.notify} — receive update notifications in chat</li>
  *   <li>{@code mcgit.use} — base gate for the {@code /mcgit} command itself</li>
  *   <li>{@code mcgit.admin} — implies every node above</li>
@@ -34,6 +35,7 @@ public final class McGitPermissions {
     public static final String UPDATE_NOTIFY = "mcgit.update.notify";
     public static final String DOCTOR = "mcgit.doctor";
     public static final String DASHBOARD = "mcgit.dashboard";
+    public static final String NETWORK = "mcgit.network";
     public static final String LANG = "mcgit.lang";
 
     private McGitPermissions() {
@@ -55,6 +57,7 @@ public final class McGitPermissions {
             case "reload" -> RELOAD;
             case "doctor" -> DOCTOR;
             case "dashboard" -> DASHBOARD;
+            case "network" -> NETWORK;
             case "lang" -> LANG;
             default -> null; // help and unknown subcommands need only mcgit.use
         };

@@ -14,6 +14,7 @@ import dev.mcgit.core.CommandRouter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
+import dev.mcgit.core.NetworkFormatter;
 import dev.mcgit.core.RepoInfo;
 import dev.mcgit.core.StatusFormatter;
 import org.bukkit.ChatColor;
@@ -88,6 +89,8 @@ final class McGitCommand implements CommandExecutor, TabCompleter {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case NETWORK -> core.network().thenAccept(report -> reply(sender,
+                    String.join("\n", NetworkFormatter.lines(report, m()))));
             case LANG -> {
                 String arg = route.arg();
                 if (arg == null || arg.isBlank()) {

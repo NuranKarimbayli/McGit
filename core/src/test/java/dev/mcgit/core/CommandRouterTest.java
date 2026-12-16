@@ -37,6 +37,9 @@ class CommandRouterTest {
         assertEquals(CommandRouter.Action.LAST, parse("last").action());
         assertEquals(CommandRouter.Action.DIFF, parse("diff").action());
         assertEquals(CommandRouter.Action.RELOAD, parse("reload").action());
+        assertEquals(CommandRouter.Action.NETWORK, parse("network").action());
+        assertEquals("network", parse("network").sub());
+        assertNull(parse("network").arg());
     }
 
     @Test
@@ -261,6 +264,7 @@ class CommandRouterTest {
         assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));
         assertEquals(McGitPermissions.RESTORE, McGitPermissions.requiredNode("restore"));
         assertEquals(McGitPermissions.DASHBOARD, McGitPermissions.requiredNode("dashboard"));
+        assertEquals(McGitPermissions.NETWORK, McGitPermissions.requiredNode("network"));
         assertEquals(McGitPermissions.IGNORES, McGitPermissions.requiredNode("ignores"));
         assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("lang"));
         assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("LANG".toLowerCase()));

@@ -17,6 +17,7 @@ class McGitPermissionsTest {
         assertEquals(McGitPermissions.STATUS, McGitPermissions.requiredNode("log"));
         assertEquals(McGitPermissions.STATUS, McGitPermissions.requiredNode("last"));
         assertEquals(McGitPermissions.DIFF, McGitPermissions.requiredNode("diff"));
+        assertEquals(McGitPermissions.NETWORK, McGitPermissions.requiredNode("network"));
         assertEquals(McGitPermissions.RELOAD, McGitPermissions.requiredNode("reload"));
         // help/unknown need only the base mcgit.use gate.
         assertNull(McGitPermissions.requiredNode("help"));

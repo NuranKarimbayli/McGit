@@ -262,6 +262,72 @@ class McGitConfigLoaderTest {
         assertTrue(e.getMessage().contains("secrets.local.yml"));
     }
 
+    // ---- network coordination (Phase 1) ----
+
+    @Test
+    void networkDefaultsToDisabled() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, "repo:\n  url: https://example.com/x.git\n");
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertFalse(c.networkEnabled);
+        assertEquals("", c.networkJdbcUrl);
+        assertEquals("", c.networkPassword);
+        assertEquals(5, c.networkHeartbeatSeconds);
+        assertEquals(30, c.networkStaleSeconds);
+    }
+
+    @Test
+    void networkSectionParsesAndClamps() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                network:
+                  enabled: true
+                  jdbc-url: "jdbc:mysql://db:3306/mcgit"
+                  username: "mcgit"
+                  password: "s3cret"
+                  node-name: "survival-01"
+                  heartbeat-seconds: 0
+                  stale-seconds: 2
+                """);
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertTrue(c.networkEnabled);
+        assertEquals("jdbc:mysql://db:3306/mcgit", c.networkJdbcUrl);
+        assertEquals("mcgit", c.networkUsername);
+        assertEquals("s3cret", c.networkPassword);
+        assertEquals("survival-01", c.networkNodeName);
+        assertEquals(1, c.networkHeartbeatSeconds);  // clamped >= 1
+        assertEquals(5, c.networkStaleSeconds);      // clamped >= 5
+    }
+
+    @Test
+    void networkPasswordEnvRefResolves() {
+        // Unset variable -> empty string (same contract as Discord webhook).
+        assertEquals("",
+                McGitConfigLoader.envRef("${MCGIT_TEST_DEFINITELY_UNSET_VAR}"));
+        // Literal values pass through trimmed.
+        assertEquals("jdbc:mysql://h/db", McGitConfigLoader.envRef("  jdbc:mysql://h/db  "));
+        assertEquals("", McGitConfigLoader.envRef(null));
+    }
+
+    @Test
+    void networkPasswordInSecretsLocalWins() throws IOException {
+        Path cfg = dir.resolve("mcgit.yml");
+        Files.writeString(cfg, """
+                network:
+                  enabled: true
+                  jdbc-url: "jdbc:mysql://db:3306/mcgit"
+                  username: "mcgit"
+                  password: "committed-placeholder"
+                """);
+        Files.writeString(dir.resolve("secrets.local.yml"), """
+                network:
+                  password: "local-only-secret"
+                """);
+        McGitConfig c = McGitConfigLoader.loadOrCreate(cfg).config();
+        assertEquals("local-only-secret", c.networkPassword);
+        assertEquals("mcgit", c.networkUsername); // untouched keys survive merge
+    }
+
     @Test
     void ensureTemplateExtractsOnceAndNeverOverwrites() throws IOException {
         Path cfg = dir.resolve("mcgit.yml");

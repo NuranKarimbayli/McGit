@@ -60,6 +60,12 @@ public final class McGitCore implements Closeable {
     private final java.util.Set<CompletableFuture<?>> pendingGit =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile BackupResult lastResult;
+    /** Wall-clock millis when {@link #lastResult} was written (heartbeat info). */
+    private volatile long lastResultAtMillis;
+    /** Cross-server coordination service ({@code network.enabled}); null when off. */
+    private volatile CoordinationService coordination;
+    /** Adapter-supplied plugin version reported to the node registry. */
+    private volatile Supplier<String> versionSupplier = () -> "unknown";
     /** Non-fatal problems reported by the config loader (bad enum values). */
     private volatile List<ConfigWarning> loadWarnings = List.of();
     private final java.util.List<BackupListener> backupListeners =
@@ -96,6 +102,17 @@ public final class McGitCore implements Closeable {
     public void setEnvSupplier(Supplier<EnvSnapshot> envSupplier) {
         if (envSupplier != null) {
             this.envSupplier = envSupplier;
+        }
+    }
+
+    /**
+     * Supplies the plugin version string reported to the {@code mcgit_nodes}
+     * registry (Phase 1 heartbeats). Defaults to {@code "unknown"}; adapters
+     * wire their descriptor version in {@code start()}.
+     */
+    public void setVersionSupplier(Supplier<String> versionSupplier) {
+        if (versionSupplier != null) {
+            this.versionSupplier = versionSupplier;
         }
     }
 
@@ -182,6 +199,7 @@ public final class McGitCore implements Closeable {
             return t;
         });
         this.started = true;
+        startCoordination();
         logger.info("McGit core started (branch=" + config.branch
                 + ", secrets=" + config.secretsMode + ")");
         for (ConfigWarning w : configWarnings()) {
@@ -486,6 +504,7 @@ public final class McGitCore implements Closeable {
                     .withMeta(activeTrigger, activeStats,
                             (System.nanoTime() - submittedNanos) / 1_000_000);
             lastResult = r;
+            lastResultAtMillis = System.currentTimeMillis();
             busy.set(false);
             logger.error("World save failed — backup aborted", t);
             emitPhase(BackupPhase.FAILED);
@@ -504,6 +523,7 @@ public final class McGitCore implements Closeable {
                         // lastResult BEFORE busy=false: shutdownBackup() waits on
                         // the busy flag and must see the fresh result.
                         lastResult = r;
+                        lastResultAtMillis = System.currentTimeMillis();
                         busy.set(false);
                         emitPhase(r.status() == BackupResult.Status.SUCCESS
                                 || r.status() == BackupResult.Status.NOTHING_TO_COMMIT
@@ -806,6 +826,96 @@ public final class McGitCore implements Closeable {
         } catch (Exception e) {
             return DashboardNode.empty(displayName, branch, local);
         }
+    }
+
+    // --------------------- network coordination (Phase 1) ---------------------
+
+    /**
+     * Starts the {@code mcgit-coord} heartbeat service when
+     * {@code network.enabled} is set. Connection failures never reach
+     * {@link #start()} — the service retries with backoff in the background
+     * and {@code /mcgit network} reports unreachable until it recovers.
+     */
+    private void startCoordination() {
+        McGitConfig cfg = config;
+        if (cfg == null || !cfg.networkEnabled) {
+            return;
+        }
+        String nodeName = resolveNodeName(cfg);
+        this.coordination = new CoordinationService(
+                cfg.networkJdbcUrl, cfg.networkUsername, cfg.networkPassword,
+                nodeName, cfg.branch,
+                cfg.networkHeartbeatSeconds, cfg.networkStaleSeconds,
+                logger,
+                () -> {
+                    EnvSnapshot s = envSnapshot();
+                    return s != null ? s.platform() : null;
+                },
+                versionSupplier::get,
+                this::lastBackupInfo);
+        coordination.start();
+        logger.info("Network coordination enabled — node '" + nodeName
+                + "' heartbeats every " + cfg.networkHeartbeatSeconds + "s"
+                + " (stale after " + cfg.networkStaleSeconds + "s)");
+    }
+
+    /** Registry identity: {@code network.node-name}, else last branch segment. */
+    private String resolveNodeName(McGitConfig cfg) {
+        String n = cfg.networkNodeName != null ? cfg.networkNodeName.trim() : "";
+        if (n.isEmpty()) {
+            String b = cfg.branch == null ? "" : cfg.branch.trim();
+            n = b.substring(b.lastIndexOf('/') + 1);
+        }
+        // Column is VARCHAR(64); keep [A-Za-z0-9_-] so names are safe in
+        // every report and future task routing.
+        StringBuilder sb = new StringBuilder(Math.min(n.length(), 64));
+        for (int i = 0; i < n.length() && sb.length() < 64; i++) {
+            char c = n.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            sb.append(ok ? c : '-');
+        }
+        String out = sb.toString();
+        return out.isBlank() || out.chars().allMatch(c -> c == '-')
+                ? "unknown" : out;
+    }
+
+    /** This server's registry name (same derivation the heartbeat uses). */
+    private String localNodeName() {
+        McGitConfig cfg = config;
+        return cfg != null ? resolveNodeName(cfg) : null;
+    }
+
+    /** Last backup outcome for heartbeat upserts; null before the first run. */
+    private CoordinationService.NodeBackupInfo lastBackupInfo() {
+        BackupResult r = lastResult;
+        if (r == null || r.status() == null) {
+            return null;
+        }
+        Long epoch = lastResultAtMillis > 0
+                ? lastResultAtMillis / 1000 : null;
+        return new CoordinationService.NodeBackupInfo(r.status().name(), epoch);
+    }
+
+    /**
+     * Async {@code /mcgit network}: live node registry from the shared
+     * database. Runs on the {@code mcgit-coord} thread — never the git
+     * thread — so a slow DB can't delay backups. Disabled coordination or
+     * an unreachable database yield a report, never an exception.
+     */
+    public CompletableFuture<NetworkReport> network() {
+        McGitConfig cfg = config;
+        CoordinationService svc = coordination;
+        if (cfg == null || !cfg.networkEnabled || svc == null) {
+            return CompletableFuture.completedFuture(NetworkReport.disabled());
+        }
+        return svc.queryNodes(localNodeName());
+    }
+
+    /** Whether the coordination layer is configured on ({@code network.enabled}). */
+    public boolean networkEnabled() {
+        McGitConfig cfg = config;
+        return cfg != null && cfg.networkEnabled;
     }
 
     /**
@@ -1370,6 +1480,12 @@ public final class McGitCore implements Closeable {
     public void close() {
         shutdown = true;
         started = false;
+
+        CoordinationService cs = coordination;
+        coordination = null;
+        if (cs != null) {
+            cs.close();
+        }
 
         ExecutorService exec = executor;
         if (exec != null) {

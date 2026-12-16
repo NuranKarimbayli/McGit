@@ -49,6 +49,7 @@ shadowJar {
     relocate 'org.apache.sshd', 'dev.mcgit.libs.sshd'
     relocate 'org.apache.commons.logging', 'dev.mcgit.libs.jcl'
     relocate 'net.i2p.crypto', 'dev.mcgit.libs.eddsa'
+    relocate 'com.mysql', 'dev.mcgit.libs.mysql'
     // org.slf4j is intentionally NOT relocated and NOT bundled: Velocity
     // injects org.slf4j.Logger via Guice — a relocated Logger type would never
     // match the binding ("No implementation for Logger was bound"). Velocity

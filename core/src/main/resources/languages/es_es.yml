@@ -36,6 +36,7 @@ help.diff: "  &e/mcgit diff &8— &7vista previa de cambios sin confirmar (simul
 help.ignores: "  &e/mcgit ignores [ruta] &8— &7lista rutas ignoradas por .gitignore"
 help.doctor: "  &e/mcgit doctor &8— &7auditoría de salud y tamaño del repositorio"
 help.dashboard: "  &e/mcgit dashboard &8— &7resumen del estado de copias de seguridad multiservidor"
+help.network: "  &e/mcgit network &8— &7estado de nodos en tiempo real (requiere network.enabled)"
 help.lang: "  &e/mcgit lang <locale> &8— &7cambia el idioma de la interfaz (languages/*.yml)"
 help.tree: "  &e/mcgit tree &8— &7operaciones de instantáneas:"
 help.tag: "    &e/mcgit tree tag <nombre> &8— &7crea un punto de restauración con nombre en HEAD"

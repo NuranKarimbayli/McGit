@@ -49,6 +49,7 @@ shadowJar {
     relocate 'org.apache.commons.logging', 'dev.mcgit.libs.jcl'
     relocate 'net.i2p.crypto', 'dev.mcgit.libs.eddsa'
     relocate 'org.slf4j', 'dev.mcgit.libs.slf4j'
+    relocate 'com.mysql', 'dev.mcgit.libs.mysql'
 
     mergeServiceFiles()
 }

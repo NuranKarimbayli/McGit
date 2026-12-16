@@ -5,6 +5,23 @@ All notable changes to McGit are documented here. Format follows
 `0.x` until the API surface (config keys, commands, permissions) is declared
 stable.
 
+## [Unreleased]
+
+### Added
+
+- **Network coordination Phase 1 (read-only)** — optional MySQL/MariaDB
+  node registry: every node heartbeats into the self-provisioned
+  `mcgit_nodes` table on a dedicated `mcgit-coord` thread, and
+  `/mcgit network` (permission `mcgit.network`) shows live online/offline
+  status, platform/version/branch, heartbeat age, and last reported backup
+  outcome. Disabled by default via `network.enabled: false`; credentials
+  go in `secrets.local.yml` or `${ENV_VAR}` references — never logged.
+  Heartbeat freshness uses the database clock (`UNIX_TIMESTAMP()`) so
+  application clock skew can't corrupt status. DB outages warn once and
+  retry with exponential backoff without touching git/backup threads.
+  `mysql-connector-j` is shaded and relocated to `dev.mcgit.libs.mysql`
+  in all three adapter jars. Remote task dispatch is deferred to Phase 2.
+
 ## [1.0.0] - 2026-12-09
 
 **First stable production release.** McGit is now 1.0: the feature set is

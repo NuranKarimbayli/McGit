@@ -13,6 +13,7 @@
 * [Path-scoped backup](guides/scoped-backup.md)
 * [Repository doctor](guides/doctor.md)
 * [Multi-server dashboard](guides/dashboard.md)
+* [Network coordination (Phase 1)](guides/network.md)
 
 ## Configuration
 

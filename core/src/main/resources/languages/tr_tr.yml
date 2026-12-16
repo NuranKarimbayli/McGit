@@ -34,6 +34,7 @@ help.diff: "  &e/mcgit diff &8— &7commit'lenmemiş değişiklikleri önizle (d
 help.ignores: "  &e/mcgit ignores [yol] &8— &7.gitignore tarafından yoksayılan yolları listele"
 help.doctor: "  &e/mcgit doctor &8— &7depo sağlığı ve boyut denetimi"
 help.dashboard: "  &e/mcgit dashboard &8— &7çok sunuculu yedek durumu özeti"
+help.network: "  &e/mcgit network &8— &7canlı sunucu düğümü durumu (network.enabled gerekir)"
 help.lang: "  &e/mcgit lang <locale> &8— &7arayüz dilini değiştir (languages/*.yml)"
 help.tree: "  &e/mcgit tree &8— &7anlık görüntü işlemleri:"
 help.tag: "    &e/mcgit tree tag <name> &8— &7HEAD'de isimli geri yükleme noktası oluştur"

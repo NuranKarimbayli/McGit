@@ -16,6 +16,7 @@ import dev.mcgit.core.IgnoresFormatter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
+import dev.mcgit.core.NetworkFormatter;
 import dev.mcgit.core.RepoInfo;
 import dev.mcgit.core.StatusFormatter;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -88,6 +89,8 @@ final class McGitVelocityCommand implements SimpleCommand {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> tell(source,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case NETWORK -> core.network().thenAccept(report -> tell(source,
+                    String.join("\n", NetworkFormatter.lines(report, m()))));
             case LANG -> {
                 String arg = route.arg();
                 if (arg == null || arg.isBlank()) {

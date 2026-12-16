@@ -20,6 +20,12 @@ dependencies {
     // JGit logs through slf4j-api; without a provider it prints "No SLF4J
     // providers" warnings on every git operation. NOP keeps servers quiet.
     api 'org.slf4j:slf4j-nop:2.0.17'
+
+    // MySQL/MariaDB JDBC driver for the optional network coordination layer
+    // (mcgit_nodes heartbeats + /mcgit network). Pure Java, JDBC4
+    // ServiceLoader-registered — no Class.forName needed. Dormant unless
+    // network.enabled: true; shaded+relocated into each adapter jar.
+    api 'com.mysql:mysql-connector-j:9.1.0'
 }
 
 dependencies {

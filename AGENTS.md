@@ -495,3 +495,33 @@ response with ready-to-paste SpigotMC texts:
 - `DiscordNotifier.post` scrubs the response body (cap 500) and strips
   the literal webhook URL from exception messages before logging — the
   URL path embeds the webhook token which `redactSecrets` doesn't cover.
+
+## M20 additions (unreleased, network coordination Phase 1)
+
+- `CoordinationService` (core): optional MySQL/MariaDB node registry.
+  `network.enabled` (default false) in mcgit.yml; `jdbc-url`/`username`/
+  `password`/`node-name`/`heartbeat-seconds`/`stale-seconds`. Password
+  fields accept `${ENV_VAR}` like the Discord webhook; prefer
+  secrets.local.yml. Own `mcgit-coord` daemon thread — DB failures warn
+  once and retry with exponential backoff (1s→60s cap), never blocking
+  `mcgit-git` or backups.
+- Schema self-provisions `mcgit_nodes` (CREATE TABLE IF NOT EXISTS);
+  heartbeats upsert every `heartbeat-seconds` (min 1). ALL timestamps are
+  DB-clock (`UNIX_TIMESTAMP()`) — never compare app time to DB time.
+- `McGitCore.network()` returns `NetworkReport` (enabled/reachable/
+  localNode/staleSeconds/nodes/error); `NetworkNode` carries
+  name/platform/version/branch/heartbeatAge/lastBackup fields.
+  `NetworkFormatter.lines(report, Messages)` is THE renderer — adapters
+  only join lines; keys `network.*` in languages/*.yml.
+- `/mcgit network` → `CommandRouter.Action.NETWORK` → permission node
+  `mcgit.network` (registered in plugin.yml + McGitPermissions). Wired
+  through all three adapters' NETWORK case; adapters supply a
+  `versionSupplier` (String) to `McGitCore` for the version column —
+  wired in BOTH onEnable and reload paths of all three plugins.
+- `mysql-connector-j` 9.x in core/build.gradle, shaded+relocated to
+  `dev.mcgit.libs.mysql` in ALL THREE adapter shadowJar blocks
+  (mergeServiceFiles already present). Driver only loads when enabled.
+- Phase 2 (deferred): `mcgit_tasks` table, `/mcgit backup --node/--all`.
+- Tests: `NetworkFormatterTest`, `CoordinationServiceTest` (no live DB —
+  unreachable-report + close-idempotency), loader/permissions/router
+  coverage for the `network` section and `mcgit.network` node.
