@@ -5,7 +5,7 @@ All notable changes to McGit are documented here. Format follows
 `0.x` until the API surface (config keys, commands, permissions) is declared
 stable.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-17
 
 ### Added
 
