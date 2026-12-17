@@ -37,6 +37,9 @@ class CommandRouterTest {
         assertEquals(CommandRouter.Action.LAST, parse("last").action());
         assertEquals(CommandRouter.Action.DIFF, parse("diff").action());
         assertEquals(CommandRouter.Action.RELOAD, parse("reload").action());
+        assertEquals(CommandRouter.Action.NETWORK, parse("network").action());
+        assertEquals("network", parse("network").sub());
+        assertNull(parse("network").arg());
     }
 
     @Test
@@ -241,6 +244,67 @@ class CommandRouterTest {
         assertFalse(parse("commit", "--bogus").dryRun());
     }
 
+    // ---- remote dispatch flags (Phase 2) ----
+
+    @Test
+    void backupNodeFlagParsesRemoteTarget() {
+        CommandRouter.Route r = parse("backup", "--node", "lobby");
+        assertEquals(CommandRouter.Action.BACKUP, r.action());
+        assertEquals("lobby", r.remote());
+        assertNull(r.arg());
+        assertFalse(r.dryRun());
+
+        CommandRouter.Route scoped = parse("backup", "--node", "survival",
+                "plugins/x");
+        assertEquals("survival", scoped.remote());
+        assertEquals("plugins/x", scoped.arg());
+
+        CommandRouter.Route inline = parse("backup", "--node=lobby");
+        assertEquals("lobby", inline.remote());
+    }
+
+    @Test
+    void backupAllFlagTargetsEveryNode() {
+        CommandRouter.Route r = parse("backup", "--all");
+        assertEquals(CommandRouter.Action.BACKUP, r.action());
+        assertEquals(CommandRouter.REMOTE_ALL, r.remote());
+
+        CommandRouter.Route scoped = parse("backup", "plugins/x", "--all");
+        assertEquals(CommandRouter.REMOTE_ALL, scoped.remote());
+        assertEquals("plugins/x", scoped.arg());
+    }
+
+    @Test
+    void remoteFlagsRejectConflictsAndMissingValues() {
+        assertEquals(CommandRouter.Action.BACKUP_USAGE,
+                parse("backup", "--all", "--node", "x").action());
+        assertEquals(CommandRouter.Action.BACKUP_USAGE,
+                parse("backup", "--node").action());
+        assertEquals(CommandRouter.Action.BACKUP_USAGE,
+                parse("backup", "--node=").action());
+        assertEquals(CommandRouter.Action.BACKUP_USAGE,
+                parse("backup", "--node", "--all").action());
+    }
+
+    @Test
+    void dryRunCannotCombineWithRemote() {
+        CommandRouter.Route r = parse("backup", "--dry-run", "--node", "x");
+        assertEquals(CommandRouter.Action.BACKUP_USAGE, r.action());
+        assertTrue(r.dryRun(), "usage error should still flag dry-run intent");
+
+        CommandRouter.Route r2 = parse("backup", "--all", "--dry-run");
+        assertEquals(CommandRouter.Action.BACKUP_USAGE, r2.action());
+    }
+
+    @Test
+    void localBackupHasNullRemote() {
+        assertNull(parse("backup").remote());
+        assertNull(parse("backup", "plugins/x").remote());
+        assertNull(parse("backup", "--dry-run").remote());
+        assertNull(parse("commit").remote());
+        assertNull(parse("status").remote());
+    }
+
     @Test
     void dryRunFlagOnlyHonoredAtArgumentBoundary() {
         // Flag first after the subcommand.
@@ -261,6 +325,7 @@ class CommandRouterTest {
         assertEquals(McGitPermissions.TAG, McGitPermissions.requiredNode("tag"));
         assertEquals(McGitPermissions.RESTORE, McGitPermissions.requiredNode("restore"));
         assertEquals(McGitPermissions.DASHBOARD, McGitPermissions.requiredNode("dashboard"));
+        assertEquals(McGitPermissions.NETWORK, McGitPermissions.requiredNode("network"));
         assertEquals(McGitPermissions.IGNORES, McGitPermissions.requiredNode("ignores"));
         assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("lang"));
         assertEquals(McGitPermissions.LANG, McGitPermissions.requiredNode("LANG".toLowerCase()));

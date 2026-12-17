@@ -131,6 +131,33 @@ dashboard:
   #     branch: "servers/survival"
   nodes: []
 
+network:
+  # Cross-server coordination over a shared MySQL/MariaDB database.
+  # Nodes heartbeat into the self-provisioned mcgit_nodes table and
+  # /mcgit network shows live online/offline status. Phase 2 adds remote
+  # task dispatch: /mcgit backup --node <name> / --all queues BACKUP tasks
+  # into mcgit_tasks, claimed atomically by the target node.
+  # Disabled by default — nothing connects until enabled: true.
+  enabled: false
+  # Full JDBC URL, e.g.
+  #   jdbc:mysql://dbhost:3306/mcgit?useSSL=false&allowPublicKeyRetrieval=true
+  # For a database on a non-loopback host prefer TLS: useSSL=true&sslMode=VERIFY_CA
+  jdbc-url: ""
+  username: ""
+  # Prefer secrets.local.yml for the real password, or an env reference:
+  #   password: "${MCGIT_DB_PASSWORD}"
+  # Values are never written to logs or command output.
+  password: ""
+  # Registry identity shown by /mcgit network and used by future task
+  # routing. Blank = last segment of repo.branch (servers/lobby -> lobby).
+  node-name: ""
+  # Seconds between heartbeat upserts (min 1).
+  heartbeat-seconds: 5
+  # Seconds without a heartbeat before a node shows offline (min 5).
+  stale-seconds: 30
+  # Seconds a queued task may wait before expiring unexecuted (min 60).
+  task-ttl-seconds: 900
+
 update-check:
   # Periodically check GitHub Releases for a newer McGit and notify the
   # console + permitted players (mcgit.update.notify / mcgit.admin).

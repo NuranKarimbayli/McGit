@@ -6,6 +6,7 @@
 
 command.not-running: "&cMcGit не запущен."
 command.starting-backup: "&7Запуск резервного копирования…"
+command.dispatching-backup: "&7Отправка удалённой команды копирования…"
 command.reloaded: "&aMcGit перезагружен."
 command.reload-failed: "&cОшибка перезагрузки: &f{error}"
 command.unknown-subcommand: "&cНеизвестная команда &f'{sub}'&c. Введите &e/mcgit help&c для списка команд."
@@ -34,6 +35,7 @@ help.diff: "  &e/mcgit diff &8— &7предпросмотр незакомми�
 help.ignores: "  &e/mcgit ignores [путь] &8— &7список путей, игнорируемых .gitignore"
 help.doctor: "  &e/mcgit doctor &8— &7проверка здоровья репозитория и размера"
 help.dashboard: "  &e/mcgit dashboard &8— &7сводка статусов бэкапов по серверам сети"
+help.network: "  &e/mcgit network &8— &7статус узлов сети в реальном времени (требуется network.enabled)"
 help.lang: "  &e/mcgit lang <locale> &8— &7сменить язык интерфейса (languages/*.yml)"
 help.tree: "  &e/mcgit tree &8— &7операции с точками восстановления:"
 help.tag: "    &e/mcgit tree tag <name> &8— &7создать именованную точку восстановления на HEAD"

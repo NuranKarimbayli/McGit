@@ -209,6 +209,19 @@ public final class McGitConfigLoader {
             }
         }
 
+        Map<String, Object> network = section(root, "network");
+        b.networkEnabled(bool(network, "enabled", false));
+        b.networkJdbcUrl(envRef(str(network, "jdbc-url", "")));
+        b.networkUsername(envRef(str(network, "username", "")));
+        b.networkPassword(envRef(str(network, "password", "")));
+        b.networkNodeName(str(network, "node-name", "").trim());
+        // Heartbeat cadence floor of 1s; stale threshold floor of 5s so a
+        // misconfigured value can't mark every node offline instantly.
+        b.networkHeartbeatSeconds(Math.max(1, intVal(network, "heartbeat-seconds", 5)));
+        b.networkStaleSeconds(Math.max(5, intVal(network, "stale-seconds", 30)));
+        b.networkTaskTtlSeconds(Math.max(60,
+                intVal(network, "task-ttl-seconds", 900)));
+
         Map<String, Object> token = section(root, "token");
         b.tokenEnvVar(str(token, "env-var", "MCGIT_GITHUB_TOKEN"));
         b.tokenFile(str(token, "file", "token.local"));
@@ -249,6 +262,28 @@ public final class McGitConfigLoader {
             }
         }
         return def;
+    }
+
+    /** Matches a whole-string {@code ${ENV_VAR}} reference. */
+    private static final java.util.regex.Pattern ENV_REF =
+            java.util.regex.Pattern.compile("^\\$\\{([A-Za-z_][A-Za-z0-9_]*)}$");
+
+    /**
+     * Resolves a {@code ${ENV_VAR}} reference to the environment value;
+     * literal strings pass through trimmed. Unset variables resolve to ""
+     * (same contract as the Discord webhook URL resolver).
+     */
+    static String envRef(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String s = raw.trim();
+        java.util.regex.Matcher m = ENV_REF.matcher(s);
+        if (m.matches()) {
+            String env = System.getenv(m.group(1));
+            return env == null ? "" : env.trim();
+        }
+        return s;
     }
 
     private static List<?> list(Map<String, Object> map, String key) {
@@ -390,6 +425,23 @@ public final class McGitConfigLoader {
                   #     branch: "servers/lobby"
                   #   - name: "survival"
                   #     branch: "servers/survival"
+
+                # network:
+                #   Cross-server coordination over a shared MySQL/MariaDB database.
+                #   Nodes heartbeat into mcgit_nodes and /mcgit network shows
+                #   live status; Phase 2 adds /mcgit backup --node/--all task
+                #   dispatch through the mcgit_tasks queue.
+                #   Disabled by default — set enabled: true and a jdbc-url to activate.
+                #   Put the password in secrets.local.yml or use "${ENV_VAR}" —
+                #   never commit real credentials to mcgit.yml.
+                #   enabled: false
+                #   jdbc-url: "jdbc:mysql://dbhost:3306/mcgit?useSSL=false&allowPublicKeyRetrieval=true"
+                #   username: "mcgit"
+                #   password: "${MCGIT_DB_PASSWORD}"
+                #   node-name: ""            # default: last segment of repo.branch
+                #   heartbeat-seconds: 5     # upsert interval (min 1)
+                #   stale-seconds: 30        # no heartbeat for this long = offline (min 5)
+                #   task-ttl-seconds: 900    # queued task expiry (min 60)
                 """.formatted(stamp);
         Files.writeString(configFile, text);
     }

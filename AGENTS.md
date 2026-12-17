@@ -495,3 +495,64 @@ response with ready-to-paste SpigotMC texts:
 - `DiscordNotifier.post` scrubs the response body (cap 500) and strips
   the literal webhook URL from exception messages before logging — the
   URL path embeds the webhook token which `redactSecrets` doesn't cover.
+
+## M20 additions (unreleased, network coordination Phase 1)
+
+- `CoordinationService` (core): optional MySQL/MariaDB node registry.
+  `network.enabled` (default false) in mcgit.yml; `jdbc-url`/`username`/
+  `password`/`node-name`/`heartbeat-seconds`/`stale-seconds`. Password
+  fields accept `${ENV_VAR}` like the Discord webhook; prefer
+  secrets.local.yml. Own `mcgit-coord` daemon thread — DB failures warn
+  once and retry with exponential backoff (1s→60s cap), never blocking
+  `mcgit-git` or backups.
+- Schema self-provisions `mcgit_nodes` (CREATE TABLE IF NOT EXISTS);
+  heartbeats upsert every `heartbeat-seconds` (min 1). ALL timestamps are
+  DB-clock (`UNIX_TIMESTAMP()`) — never compare app time to DB time.
+- `McGitCore.network()` returns `NetworkReport` (enabled/reachable/
+  localNode/staleSeconds/nodes/error); `NetworkNode` carries
+  name/platform/version/branch/heartbeatAge/lastBackup fields.
+  `NetworkFormatter.lines(report, Messages)` is THE renderer — adapters
+  only join lines; keys `network.*` in languages/*.yml.
+- `/mcgit network` → `CommandRouter.Action.NETWORK` → permission node
+  `mcgit.network` (registered in plugin.yml + McGitPermissions). Wired
+  through all three adapters' NETWORK case; adapters supply a
+  `versionSupplier` (String) to `McGitCore` for the version column —
+  wired in BOTH onEnable and reload paths of all three plugins.
+- `mysql-connector-j` 9.x in core/build.gradle, shaded+relocated to
+  `dev.mcgit.libs.mysql` in ALL THREE adapter shadowJar blocks
+  (mergeServiceFiles already present). Driver only loads when enabled.
+- Phase 2 (deferred): `mcgit_tasks` table, `/mcgit backup --node/--all`.
+- Tests: `NetworkFormatterTest`, `CoordinationServiceTest` (no live DB —
+  unreachable-report + close-idempotency), loader/permissions/router
+  coverage for the `network` section and `mcgit.network` node.
+
+## M21 additions (unreleased, network coordination Phase 2)
+
+- `mcgit_tasks` table (self-provisioned alongside `mcgit_nodes`): id,
+  target_node, type ('BACKUP'), paths TEXT, message, status
+  (pending/claimed/done/failed/expired), result, detail, created_by,
+  attempts, created_at/claimed_at/finished_at/expires_at — ALL timestamps
+  DB-clock (`UNIX_TIMESTAMP()`).
+- `/mcgit backup --node <name>` / `--all` (aliases `--node=x`, `--all`)
+  → `CommandRouter.Action.BACKUP` with new `Route.remote` field
+  (`null`=local, `"*"`=all, else node name). `--node`+`--all`, missing
+  values, and `--dry-run`+remote → `Action.BACKUP_USAGE` → adapters print
+  `command.backup-usage` / `command.dry-run-remote`. Dispatch keeps the
+  `mcgit.backup` permission; `commit` does NOT accept remote flags.
+- `CoordinationService.dispatchBackup` enqueues per-target rows on the
+  coord thread (≤8 pending+claimed per node, `task-ttl-seconds` expiry,
+  default 900 min 60). `pollTasks()` runs after each successful heartbeat:
+  expire overdue → reclaim stale claims (>600s, attempts<10 → pending,
+  else failed 'stale') → SELECT next pending → atomic CLAIM UPDATE →
+  `TaskRunner.run(task, TaskCompletion)`.
+- `McGitCore.setPlatformExecutor(Consumer<Runnable>)` — NEW adapter hook
+  (default `Runnable::run`, correct for proxies/tests). Bukkit MUST wire
+  `r -> Sync.run(this, r)` (world-save thread safety); wired in BOTH
+  onEnable and rebuildCore of all three plugins. Claimed BACKUP tasks run
+  `backupNow(BackupTrigger.REMOTE, msg, paths)`; ALREADY_RUNNING/
+  SHUTTING_DOWN → `done.requeue()` (back to pending), others → finish.
+- `network.task-ttl-seconds` in mcgit.yml/config.template.yml; loader
+  clamps ≥60. `NetworkDispatchReport` + `NetworkFormatter.dispatchLines`
+  render per-node queue outcomes (`network.dispatch-*` keys, en_us only —
+  other locales fall back).
+- `BackupTrigger.REMOTE` added — Discord/BossBar render it as "remote".

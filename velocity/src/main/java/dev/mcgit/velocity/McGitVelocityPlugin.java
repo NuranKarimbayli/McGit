@@ -86,6 +86,9 @@ public final class McGitVelocityPlugin {
         core = new McGitCore(serverRoot, configFile, new VelocityLogger(logger));
         core.setEnvSupplier(() -> new EnvSnapshot(
                 EnvSnapshot.localHostname(), null, "velocity"));
+        core.setVersionSupplier(this::version);
+        core.setPlatformExecutor(r -> proxy.getScheduler()
+                .buildTask(this, r::run).schedule());
         try {
             core.start();
         } catch (IOException e) {
@@ -284,6 +287,9 @@ public final class McGitVelocityPlugin {
                 new VelocityLogger(logger));
         core.setEnvSupplier(() -> new EnvSnapshot(
                 EnvSnapshot.localHostname(), null, "velocity"));
+        core.setVersionSupplier(this::version);
+        core.setPlatformExecutor(r -> proxy.getScheduler()
+                .buildTask(this, r::run).schedule());
         core.start();
         scheduleAutoBackup();
         startDiscord();

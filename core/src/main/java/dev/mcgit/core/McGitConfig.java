@@ -65,6 +65,26 @@ public final class McGitConfig {
     /** Configured dashboard nodes (may be empty — local node still shows). */
     public final List<DashboardNodeSpec> dashboardNodes;
 
+    /**
+     * Cross-server coordination over a shared MySQL/MariaDB database.
+     * Phase 1 is read-only: nodes heartbeat into {@code mcgit_nodes} and
+     * {@code /mcgit network} reports live status. Disabled by default;
+     * when enabled the JDBC URL/user/password come from mcgit.yml or
+     * secrets.local.yml ({@code ${ENV_VAR}} references are resolved).
+     */
+    public final boolean networkEnabled;
+    public final String networkJdbcUrl;
+    public final String networkUsername;
+    public final String networkPassword;
+    /** Registry identity; blank derives from the last {@code repo.branch} segment. */
+    public final String networkNodeName;
+    /** Seconds between heartbeat upserts (clamped >= 1). */
+    public final int networkHeartbeatSeconds;
+    /** Seconds without a heartbeat before a node shows offline (clamped >= 5). */
+    public final int networkStaleSeconds;
+    /** Seconds a queued task may wait before expiring (Phase 2, default 900). */
+    public final int networkTaskTtlSeconds;
+
     /** Play a sound when a player enters an unknown/invalid subcommand. */
     public final boolean errorSoundEnabled;
     /** Bukkit {@code Sound} enum name (normalized: upper snake_case). */
@@ -109,6 +129,14 @@ public final class McGitConfig {
         this.updateNotifyOnJoin = b.updateNotifyOnJoin;
         this.commandAliases = List.copyOf(b.commandAliases);
         this.dashboardNodes = List.copyOf(b.dashboardNodes);
+        this.networkEnabled = b.networkEnabled;
+        this.networkJdbcUrl = b.networkJdbcUrl;
+        this.networkUsername = b.networkUsername;
+        this.networkPassword = b.networkPassword;
+        this.networkNodeName = b.networkNodeName;
+        this.networkHeartbeatSeconds = b.networkHeartbeatSeconds;
+        this.networkStaleSeconds = b.networkStaleSeconds;
+        this.networkTaskTtlSeconds = b.networkTaskTtlSeconds;
         this.errorSoundEnabled = b.errorSoundEnabled;
         this.errorSound = b.errorSound;
         this.errorSoundVolume = b.errorSoundVolume;
@@ -155,6 +183,14 @@ public final class McGitConfig {
         private boolean updateNotifyOnJoin = true;
         private final List<String> commandAliases = new ArrayList<>(List.of("git", "mg"));
         private final List<DashboardNodeSpec> dashboardNodes = new ArrayList<>();
+        private boolean networkEnabled = false;
+        private String networkJdbcUrl = "";
+        private String networkUsername = "";
+        private String networkPassword = "";
+        private String networkNodeName = "";
+        private int networkHeartbeatSeconds = 5;
+        private int networkStaleSeconds = 30;
+        private int networkTaskTtlSeconds = 900;
         private boolean errorSoundEnabled = true;
         private String errorSound = "ENTITY_VILLAGER_NO";
         private float errorSoundVolume = 1.0f;
@@ -211,6 +247,14 @@ public final class McGitConfig {
             }
             return this;
         }
+        public Builder networkEnabled(boolean v) { this.networkEnabled = v; return this; }
+        public Builder networkJdbcUrl(String v) { this.networkJdbcUrl = v; return this; }
+        public Builder networkUsername(String v) { this.networkUsername = v; return this; }
+        public Builder networkPassword(String v) { this.networkPassword = v; return this; }
+        public Builder networkNodeName(String v) { this.networkNodeName = v; return this; }
+        public Builder networkHeartbeatSeconds(int v) { this.networkHeartbeatSeconds = v; return this; }
+        public Builder networkStaleSeconds(int v) { this.networkStaleSeconds = v; return this; }
+        public Builder networkTaskTtlSeconds(int v) { this.networkTaskTtlSeconds = v; return this; }
         public Builder errorSoundEnabled(boolean v) { this.errorSoundEnabled = v; return this; }
         public Builder errorSound(String v) { this.errorSound = v; return this; }
         public Builder errorSoundVolume(float v) { this.errorSoundVolume = v; return this; }

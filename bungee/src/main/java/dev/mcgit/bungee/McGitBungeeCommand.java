@@ -13,6 +13,7 @@ import dev.mcgit.core.CommandRouter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
+import dev.mcgit.core.NetworkFormatter;
 import dev.mcgit.core.RepoInfo;
 import dev.mcgit.core.StatusFormatter;
 import net.md_5.bungee.api.CommandSender;
@@ -73,7 +74,16 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> msg(sender, line));
-            case BACKUP -> startBackup(sender, null, route.arg(), route.dryRun());
+            case BACKUP -> {
+                if (route.remote() != null) {
+                    remoteBackup(sender, route);
+                } else {
+                    startBackup(sender, null, route.arg(), route.dryRun());
+                }
+            }
+            case BACKUP_USAGE -> msg(sender, route.dryRun()
+                    ? m().t("command.dry-run-remote")
+                    : m().t("command.backup-usage"));
             case COMMIT -> startBackup(sender, route.message(), null, route.dryRun());
             case COMMIT_USAGE -> msg(sender, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> reply(sender, describe(info, m())));
@@ -84,6 +94,8 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> reply(sender,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case NETWORK -> core.network().thenAccept(report -> reply(sender,
+                    String.join("\n", NetworkFormatter.lines(report, m()))));
             case LANG -> {
                 String arg = route.arg();
                 if (arg == null || arg.isBlank()) {
@@ -178,6 +190,21 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
         }
     }
 
+    /**
+     * {@code /mcgit backup --node/--all}: enqueue remote BACKUP tasks on the
+     * shared database; results surface via each node's last-backup status.
+     */
+    private void remoteBackup(CommandSender sender, CommandRouter.Route route) {
+        McGitCore core = plugin.core();
+        if (core == null) {
+            return;
+        }
+        msg(sender, m().t("command.dispatching-backup"));
+        core.networkBackup(route.remote(), route.arg(), sender.getName())
+                .thenAccept(report -> reply(sender,
+                        String.join("\n", NetworkFormatter.dispatchLines(report, m()))));
+    }
+
     /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
     private void startBackup(CommandSender sender, String message, String path,
                              boolean dryRun) {
@@ -217,6 +244,14 @@ final class McGitBungeeCommand extends Command implements TabExecutor {
     public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
         if (!hasPermission(sender)) {
             return java.util.List.of();
+        }
+        // /mcgit backup --<flag> — remote-dispatch flags before path completion.
+        if (args.length == 2 && args[0].equalsIgnoreCase("backup")
+                && args[1].startsWith("--")
+                && hasPermission(sender, McGitPermissions.BACKUP)) {
+            String partial = args[1].toLowerCase(java.util.Locale.ROOT);
+            return java.util.stream.Stream.of("--dry-run", "--node", "--all")
+                    .filter(f -> f.startsWith(partial)).toList();
         }
         // /mcgit backup <path> — filesystem completion under the proxy root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")

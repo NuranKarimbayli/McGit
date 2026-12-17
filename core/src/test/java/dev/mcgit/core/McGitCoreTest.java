@@ -136,6 +136,15 @@ class McGitCoreTest {
             }
         });
 
+        // backupNow() sets the busy flag inside its async pipeline — without
+        // this wait, shutdownBackup() can observe busy=false and win the CAS
+        // itself, returning ALREADY_RUNNING in ~10ms instead of waiting.
+        long busyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!core.isBusy() && System.nanoTime() < busyDeadline) {
+            Thread.sleep(5);
+        }
+        assertTrue(core.isBusy(), "in-flight backup never set the busy flag");
+
         long start = System.nanoTime();
         BackupResult result = core.shutdownBackup();
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;

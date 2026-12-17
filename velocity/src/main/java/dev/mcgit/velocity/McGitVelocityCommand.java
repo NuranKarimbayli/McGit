@@ -2,6 +2,7 @@ package dev.mcgit.velocity;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.proxy.Player;
 import dev.mcgit.core.BackupResult;
 import dev.mcgit.core.BackupTrigger;
 import dev.mcgit.core.CommitInfo;
@@ -16,6 +17,7 @@ import dev.mcgit.core.IgnoresFormatter;
 import dev.mcgit.core.McGitCore;
 import dev.mcgit.core.McGitPermissions;
 import dev.mcgit.core.Messages;
+import dev.mcgit.core.NetworkFormatter;
 import dev.mcgit.core.RepoInfo;
 import dev.mcgit.core.StatusFormatter;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -77,7 +79,16 @@ final class McGitVelocityCommand implements SimpleCommand {
 
         switch (route.action()) {
             case HELP -> CommandHelp.lines(m()).forEach(line -> tell(source, line));
-            case BACKUP -> startBackup(source, null, route.arg(), route.dryRun());
+            case BACKUP -> {
+                if (route.remote() != null) {
+                    remoteBackup(source, route);
+                } else {
+                    startBackup(source, null, route.arg(), route.dryRun());
+                }
+            }
+            case BACKUP_USAGE -> tell(source, route.dryRun()
+                    ? m().t("command.dry-run-remote")
+                    : m().t("command.backup-usage"));
             case COMMIT -> startBackup(source, route.message(), null, route.dryRun());
             case COMMIT_USAGE -> tell(source, m().t("command.commit-usage"));
             case STATUS -> core.status().thenAccept(info -> tell(source, describe(info, m())));
@@ -88,6 +99,8 @@ final class McGitVelocityCommand implements SimpleCommand {
                     String.join("\n", DoctorFormatter.lines(report, m()))));
             case DASHBOARD -> core.dashboard().thenAccept(nodes -> tell(source,
                     String.join("\n", DashboardFormatter.lines(nodes, m()))));
+            case NETWORK -> core.network().thenAccept(report -> tell(source,
+                    String.join("\n", NetworkFormatter.lines(report, m()))));
             case LANG -> {
                 String arg = route.arg();
                 if (arg == null || arg.isBlank()) {
@@ -183,6 +196,22 @@ final class McGitVelocityCommand implements SimpleCommand {
         }
     }
 
+    /**
+     * {@code /mcgit backup --node/--all}: enqueue remote BACKUP tasks on the
+     * shared database; results surface via each node's last-backup status.
+     */
+    private void remoteBackup(CommandSource source, CommandRouter.Route route) {
+        McGitCore core = plugin.core();
+        if (core == null) {
+            return;
+        }
+        tell(source, m().t("command.dispatching-backup"));
+        String who = source instanceof Player p ? p.getUsername() : "console";
+        core.networkBackup(route.remote(), route.arg(), who)
+                .thenAccept(report -> tell(source,
+                        String.join("\n", NetworkFormatter.dispatchLines(report, m()))));
+    }
+
     /** Shared backup kickoff for {@code backup [path]} and {@code commit -m}. */
     private void startBackup(CommandSource source, String message, String path,
                              boolean dryRun) {
@@ -218,6 +247,14 @@ final class McGitVelocityCommand implements SimpleCommand {
         String[] args = invocation.arguments();
         // Hierarchical shared suggestions — identical for /mcgit and every
         // alias; permission-filtered per resolved subcommand.
+        // /mcgit backup --<flag> — remote-dispatch flags before path completion.
+        if (args.length == 2 && args[0].equalsIgnoreCase("backup")
+                && args[1].startsWith("--")
+                && hasPermission(invocation.source(), McGitPermissions.BACKUP)) {
+            String partial = args[1].toLowerCase(java.util.Locale.ROOT);
+            return java.util.stream.Stream.of("--dry-run", "--node", "--all")
+                    .filter(f -> f.startsWith(partial)).toList();
+        }
         // /mcgit backup <path> — filesystem completion under the proxy root.
         if (args.length == 2 && args[0].equalsIgnoreCase("backup")
                 && hasPermission(invocation.source(), McGitPermissions.BACKUP)) {

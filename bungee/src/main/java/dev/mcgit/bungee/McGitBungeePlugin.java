@@ -56,6 +56,9 @@ public final class McGitBungeePlugin extends Plugin {
         core = new McGitCore(serverRoot, configFile, new BungeeLogger(getLogger()));
         core.setEnvSupplier(() -> new EnvSnapshot(
                 EnvSnapshot.localHostname(), null, "bungee"));
+        core.setVersionSupplier(this::version);
+        core.setPlatformExecutor(r -> getProxy().getScheduler()
+                .schedule(this, r, 0, TimeUnit.MILLISECONDS));
         try {
             core.start();
         } catch (IOException e) {
@@ -239,6 +242,9 @@ public final class McGitBungeePlugin extends Plugin {
                 getDataFolder().toPath().resolve("mcgit.yml"), new BungeeLogger(getLogger()));
         core.setEnvSupplier(() -> new EnvSnapshot(
                 EnvSnapshot.localHostname(), null, "bungee"));
+        core.setVersionSupplier(this::version);
+        core.setPlatformExecutor(r -> getProxy().getScheduler()
+                .schedule(this, r, 0, TimeUnit.MILLISECONDS));
         core.start();
         scheduleAutoBackup();
         startDiscord();
